@@ -97,14 +97,11 @@ lto = "fat"
 codegen-units = 1
 strip = "symbols"
 
-[profile.bench]
-# Enable debug info so we can profile the benches
-debug = 1
-
 # Profile for performance profiling
 [profile.perf]
 inherits = "release"
-debug = 1
+debug = true
+strip = false
 
 # Build dependencies with optimizations even in dev mode
 [profile.dev.package."*"]

@@ -12,6 +12,10 @@ version.workspace = true
 [lib]
 crate-type = ["rlib", "staticlib", "cdylib"]
 
+[[bench]]
+name = "socket"
+harness = false
+
 [dependencies]
 async-recursion             = { workspace = true }
 async-trait                 = { workspace = true }
@@ -61,6 +65,7 @@ paranoid-android            = "0.2.2"
 
 [dev-dependencies]
 assert_matches              = { workspace = true }
+clap                        = { workspace = true }
 libc                        = { workspace = true }
 rcgen                       = { workspace = true, features = ["pem"] }
 rmp                         = { workspace = true }
