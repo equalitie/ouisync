@@ -1,7 +1,10 @@
 //! In its own test binary (process) because it exhausts the process' file descriptors.
 #![cfg(unix)]
 
-use ouisync_service::{Service, transport::local};
+use ouisync_service::{
+    Service,
+    transport::local::{self, LocalTransport},
+};
 use std::{fs::File, net::Ipv4Addr, time::Duration};
 use tempfile::TempDir;
 use tokio::{fs, net::TcpStream, select, task, time};
@@ -21,12 +24,14 @@ async fn accept_recovers_from_running_out_of_file_descriptors() {
     let remote_port = free_port();
     setup_remote_control(&config_dir, remote_port).await;
 
-    let mut service = Service::init(config_dir).await.unwrap();
-    let local_endpoint = *service.local_endpoint();
+    let mut service = Service::init(config_dir, LocalTransport::Tcp)
+        .await
+        .unwrap();
+    let local_endpoint = service.local_endpoint().clone();
 
     // Connect before running out of file descriptors. The connections wait in the listeners'
     // backlogs until accepted.
-    let local_client = task::spawn(local::connect(local_endpoint));
+    let local_client = task::spawn(async move { local::connect(&local_endpoint).await });
     let remote_client = TcpStream::connect((Ipv4Addr::LOCALHOST, remote_port))
         .await
         .unwrap();

@@ -2,9 +2,7 @@ use bytes::{Buf, BufMut};
 use ouisync_macros::api;
 use portable_atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{
-    mem,
-};
+use std::mem;
 use thiserror::Error;
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash, Debug, Serialize, Deserialize)]
