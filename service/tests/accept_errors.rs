@@ -27,11 +27,11 @@ async fn accept_recovers_from_running_out_of_file_descriptors() {
     let mut service = Service::init(config_dir, LocalTransport::Tcp)
         .await
         .unwrap();
-    let local_endpoint = service.local_endpoint().clone();
+    let local_addr = service.local_addr().clone();
 
     // Connect before running out of file descriptors. The connections wait in the listeners'
     // backlogs until accepted.
-    let local_client = task::spawn(async move { local::connect(&local_endpoint).await });
+    let local_client = task::spawn(async move { local::connect(&local_addr).await });
     let remote_client = TcpStream::connect((Ipv4Addr::LOCALHOST, remote_port))
         .await
         .unwrap();

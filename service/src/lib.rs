@@ -50,26 +50,25 @@ use tokio::{
 };
 use transport::{
     AcceptedConnection, ClientError,
-    local::{AcceptedLocalConnection, AuthKey, LocalEndpoint, LocalServer},
+    local::{AcceptedLocalConnection, AuthKey, LocalAddr, LocalServer, LocalTransport},
 };
-
-use crate::transport::local::{LocalAddr, LocalTransport};
 
 const REPOSITORY_EXPIRATION_POLL_INTERVAL: Duration = Duration::from_secs(60 * 60);
 // Max time for a client to complete the connection setup (authentication for local clients, TLS and
 // websocket handshake for remote ones).
 const FINALIZE_TIMEOUT: Duration = Duration::from_secs(10);
 
+const LOCAL_ENDPOINT_NAME: &str = "local_endpoint";
 // Don't use comments here so the file can be parsed as json.
-const LOCAL_ENDPOINT_KEY: ConfigKey<LocalEndpoint> = ConfigKey::new("local_endpoint", "").private();
+const LOCAL_ENDPOINT_KEY: ConfigKey<LocalAddr> = ConfigKey::new(LOCAL_ENDPOINT_NAME, "").private();
 
 pub struct Service {
     state: Arc<State>,
     // `None` between the local listener failing and `run` rebinding it.
     local_server: Option<LocalServer>,
-    // The (resolved) endpoint the local listener is bound to. Kept separately so we can rebind to it
-    // even while `local_server` is `None`, and so `local_endpoint()` never has to unwrap.
-    local_endpoint: LocalEndpoint,
+    // The (resolved) address the local listener is bound to. Kept separately so we can rebind to it
+    // even while `local_server` is `None`, and so `local_addr()` never has to unwrap.
+    local_addr: LocalAddr,
     connections: FuturesUnordered<Pin<Box<dyn Future<Output = ()> + Send>>>,
     closed: watch::Sender<bool>,
 }
@@ -83,20 +82,21 @@ impl Service {
         let local_endpoint_entry = config.entry(LOCAL_ENDPOINT_KEY);
         let local_endpoint = match local_endpoint_entry.get().await {
             Ok(value) => value,
-            Err(ConfigError::NotFound) => {
-                let addr = match local_transport {
-                    LocalTransport::Tcp => LocalAddr::Tcp((Ipv4Addr::LOCALHOST, 0).into()),
-                    LocalTransport::Unix => {
-                        fs::create_dir_all(config.dir()).await?;
-                        LocalAddr::Unix(config.dir().join("local.sock"))
-                    }
-                };
-
-                LocalEndpoint {
-                    addr,
+            Err(ConfigError::NotFound) => match local_transport {
+                LocalTransport::Tcp => LocalAddr::Tcp {
+                    addr: (Ipv4Addr::LOCALHOST, 0).into(),
                     auth_key: AuthKey::random(),
+                },
+                LocalTransport::Unix => {
+                    fs::create_dir_all(config.dir()).await?;
+                    LocalAddr::Unix(
+                        config
+                            .dir()
+                            .join(LOCAL_ENDPOINT_NAME)
+                            .with_added_extension("sock"),
+                    )
                 }
-            }
+            },
             Err(error) => return Err(error.into()),
         };
 
@@ -107,12 +107,19 @@ impl Service {
                 _ => Error::Bind(error),
             })?;
 
-        local_endpoint_entry.set(local_server.endpoint()).await?;
+        // Only TCP endpoint is saved to config because the UNIX one is hardcoded to
+        // $config_dir/local_endpoint.sock
+        match local_server.addr() {
+            addr @ LocalAddr::Tcp { .. } => {
+                local_endpoint_entry.set(addr).await?;
+            }
+            LocalAddr::Unix(_) => (),
+        }
 
-        let resolved_endpoint = local_server.endpoint().clone();
+        let resolved_addr = local_server.addr().clone();
 
         tracing::debug!(
-            addr = ?local_server.endpoint().addr,
+            addr = %local_server.addr(),
             "local server listening"
         );
 
@@ -122,7 +129,7 @@ impl Service {
         Ok(Self {
             state,
             local_server: Some(local_server),
-            local_endpoint: resolved_endpoint,
+            local_addr: resolved_addr,
             connections: FuturesUnordered::new(),
             closed: watch::Sender::new(false),
         })
@@ -149,7 +156,7 @@ impl Service {
             // served in the meantime.
             if self.local_server.is_none() && local_rebind.is_none() {
                 local_rebind = Some(Box::pin(rebind_local_server(
-                    self.local_endpoint.clone(),
+                    self.local_addr.clone(),
                     &self.state.config,
                 )));
             }
@@ -170,7 +177,7 @@ impl Service {
                 }
                 server = wait_for_rebind(local_rebind.as_mut()) => {
                     local_rebind = None;
-                    self.local_endpoint = server.endpoint().clone();
+                    self.local_addr = server.addr().clone();
                     self.local_server = Some(server);
                 }
                 result = self.state.remote_accept() => {
@@ -209,8 +216,8 @@ impl Service {
         .await;
     }
 
-    pub fn local_endpoint(&self) -> &LocalEndpoint {
-        &self.local_endpoint
+    pub fn local_addr(&self) -> &LocalAddr {
+        &self.local_addr
     }
 
     pub fn store_dirs(&self) -> Vec<PathBuf> {
@@ -300,14 +307,14 @@ where
     }
 }
 
-/// Binds a new local listener, preferably to the same port as before. If that port has been taken
-/// in the meantime, binds to a random one instead and writes it to the endpoint file, so the
-/// clients can find it. Retries with capped exponential backoff instead of giving up, since giving
+/// Binds a new local listener, preferably to the same address as before. If it's a TCP address and
+/// its port has been taken in the meantime, binds to a random one instead and writes it to the
+/// endpoint file, so the clients can find it. Retries with capped exponential backoff instead of giving up, since giving
 /// up here would mean no local client (i.e. the app's own UI) could ever talk to this service again
 /// until restarted.
 ///
 /// The old listener needs to be dropped before calling this, otherwise its port counts as taken.
-async fn rebind_local_server(endpoint: LocalEndpoint, config: &ConfigStore) -> LocalServer {
+async fn rebind_local_server(addr: LocalAddr, config: &ConfigStore) -> LocalServer {
     const MIN_DELAY: Duration = Duration::from_millis(50);
     const MAX_DELAY: Duration = Duration::from_secs(5);
     // Failing for longer than this is logged as an error, at most once per this interval.
@@ -321,18 +328,21 @@ async fn rebind_local_server(endpoint: LocalEndpoint, config: &ConfigStore) -> L
     loop {
         attempts += 1;
 
-        let result = match LocalServer::bind(endpoint.clone()).await {
+        let result = match LocalServer::bind(addr.clone()).await {
             // Someone else took the port. Waiting for it to be freed would likely take long (if it
             // happens at all), so bind to a random port instead.
-            Err(error) if error.kind() == io::ErrorKind::AddrInUse => match &endpoint.addr {
-                LocalAddr::Tcp(addr) => {
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse => match &addr {
+                LocalAddr::Tcp {
+                    addr: socket_addr,
+                    auth_key,
+                } => {
                     tracing::warn!(
-                        port = addr.port(),
+                        port = socket_addr.port(),
                         "local server port taken, using a random one"
                     );
-                    LocalServer::bind(LocalEndpoint {
-                        addr: LocalAddr::Tcp(SocketAddr::new(addr.ip(), 0)),
-                        ..endpoint.clone()
+                    LocalServer::bind(LocalAddr::Tcp {
+                        addr: SocketAddr::new(socket_addr.ip(), 0),
+                        auth_key: *auth_key,
                     })
                     .await
                 }
@@ -343,11 +353,8 @@ async fn rebind_local_server(endpoint: LocalEndpoint, config: &ConfigStore) -> L
 
         match result {
             Ok(server) => {
-                if server.endpoint().addr != endpoint.addr
-                    && let Err(error) = config
-                        .entry(LOCAL_ENDPOINT_KEY)
-                        .set(server.endpoint())
-                        .await
+                if server.addr() != &addr
+                    && let Err(error) = config.entry(LOCAL_ENDPOINT_KEY).set(server.addr()).await
                 {
                     tracing::error!(
                         ?error,
@@ -356,7 +363,7 @@ async fn rebind_local_server(endpoint: LocalEndpoint, config: &ConfigStore) -> L
                 }
 
                 tracing::info!(
-                    addr = %server.endpoint().addr,
+                    addr = %server.addr(),
                     attempts,
                     elapsed = ?started.elapsed(),
                     "local server rebound"
@@ -388,14 +395,21 @@ async fn rebind_local_server(endpoint: LocalEndpoint, config: &ConfigStore) -> L
     }
 }
 
-/// Returns the loopback TCP port and authentication key for establishing local connection to the
-/// service.
-pub async fn local_endpoint(config_path: &Path) -> Result<LocalEndpoint, ClientError> {
-    ConfigStore::new(config_path)
-        .entry(LOCAL_ENDPOINT_KEY)
-        .get()
-        .await
-        .map_err(ClientError::InvalidEndpoint)
+/// Returns the address for establishing local connection to the service.
+pub async fn service_addr(config_path: &Path) -> Result<LocalAddr, ClientError> {
+    let unix_path = config_path
+        .join(LOCAL_ENDPOINT_NAME)
+        .with_added_extension("sock");
+
+    if fs::try_exists(&unix_path).await? {
+        Ok(LocalAddr::Unix(unix_path))
+    } else {
+        ConfigStore::new(config_path)
+            .entry(LOCAL_ENDPOINT_KEY)
+            .get()
+            .await
+            .map_err(ClientError::InvalidEndpoint)
+    }
 }
 
 #[cfg(test)]
@@ -417,10 +431,10 @@ mod tests {
 
     use super::*;
 
-    fn tcp_port(endpoint: &LocalEndpoint) -> u16 {
-        match &endpoint.addr {
-            LocalAddr::Tcp(addr) => addr.port(),
-            LocalAddr::Unix(_) => panic!("not a TCP endpoint"),
+    fn tcp_port(addr: &LocalAddr) -> u16 {
+        match addr {
+            LocalAddr::Tcp { addr, .. } => addr.port(),
+            LocalAddr::Unix(_) => panic!("not a TCP address"),
         }
     }
 
@@ -431,7 +445,7 @@ mod tests {
         let service = Service::init(temp_dir.path().join("config"), LocalTransport::Tcp)
             .await
             .unwrap();
-        let port = tcp_port(service.local_endpoint());
+        let port = tcp_port(service.local_addr());
         let runner = ServiceRunner::start(service);
 
         let _client = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
@@ -454,7 +468,7 @@ mod tests {
         let service = Service::init(temp_dir.path().join("config"), LocalTransport::Tcp)
             .await
             .unwrap();
-        let port = tcp_port(service.local_endpoint());
+        let port = tcp_port(service.local_addr());
         let runner = ServiceRunner::start(service);
 
         let mut client = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
@@ -499,7 +513,7 @@ mod tests {
         let mut service = Service::init(temp_dir.path().join("config"), LocalTransport::Tcp)
             .await
             .unwrap();
-        let port = tcp_port(service.local_endpoint());
+        let port = tcp_port(service.local_addr());
 
         // Exercise the same rebind path `run()` takes on an accept error (drop the old listener
         // and bind a new one), without needing to simulate the OS invalidating the fd (which is
@@ -508,12 +522,12 @@ mod tests {
 
         let server = time::timeout(
             Duration::from_secs(5),
-            super::rebind_local_server(service.local_endpoint.clone(), &service.state.config),
+            super::rebind_local_server(service.local_addr.clone(), &service.state.config),
         )
         .await
         .expect("rebind_local_server timed out");
 
-        assert_eq!(tcp_port(server.endpoint()), port);
+        assert_eq!(tcp_port(server.addr()), port);
         service.local_server = Some(server);
 
         let runner = ServiceRunner::start(service);
@@ -536,7 +550,7 @@ mod tests {
         let mut service = Service::init(temp_dir.path().join("config"), LocalTransport::Tcp)
             .await
             .unwrap();
-        let port = tcp_port(service.local_endpoint());
+        let port = tcp_port(service.local_addr());
 
         // Simulate the state left behind by a cancel during rebind: the listener is gone.
         service.local_server = None;
@@ -558,7 +572,7 @@ mod tests {
             .expect("listener never came back up after restart with a missing listener");
 
         let mut service = runner.stop().await;
-        assert_eq!(tcp_port(service.local_endpoint()), port);
+        assert_eq!(tcp_port(service.local_addr()), port);
         service.close().await;
     }
 
