@@ -1,6 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
+import 'dart:convert' show json;
 import 'dart:io' as io;
+import 'dart:math' show Random;
 
 import 'package:ouisync/ouisync.dart';
 import 'package:ouisync/src/client.dart';
@@ -17,19 +18,28 @@ void main() {
     await temp.delete(recursive: true);
   });
 
-  test('sanity check', () async {
-    final configPath = '${temp.path}/config';
-    final server = Server.create(configPath: configPath);
-    await server.start();
-    final client = await Client.connect(configPath: configPath);
+  // Run sanity check with the default API protocol transport (unix domain socket on platforms that
+  // support it, TCP on loopback otherwise)
+  test('sanity check default', () => _sanityCheck('${temp.path}/config'));
 
-    expect(
-      await client.invoke(RequestSessionGetStoreDirs()),
-      isA<ResponsePaths>(),
+  // Run sanity check with TCP on loopback as the API protocol transport.
+  test('sanity check tcp', () async {
+    final configPath = '${temp.path}/config';
+
+    final conf = io.File('$configPath/local_endpoint.conf');
+    await conf.create(recursive: true);
+    await conf.writeAsString(
+      json.encode(
+        Uri(
+          scheme: 'tcp',
+          host: '127.0.0.1',
+          port: 0,
+          queryParameters: {'auth_key': _randomHex(64)},
+        ).toString(),
+      ),
     );
 
-    await client.close();
-    await server.stop();
+    await _sanityCheck(configPath);
   });
 
   test('server already running', () async {
@@ -39,10 +49,7 @@ void main() {
     final server1 = Server.create(configPath: configPath);
 
     await server0.start();
-    await expectLater(
-      server1.start(),
-      throwsA(isA<ServiceAlreadyRunning>()),
-    );
+    await expectLater(server1.start(), throwsA(isA<ServiceAlreadyRunning>()));
 
     final client = await Client.connect(configPath: configPath);
 
@@ -61,7 +68,9 @@ void main() {
   // from the endpoint file).
   test('reconnect to a different port', () async {
     final configPath = '${temp.path}/config';
-    final endpointFile = io.File('$configPath/local_endpoint.conf');
+    final authKey = _randomHex(64);
+
+    await _writeTcpEndpoint(configPath, port: 0, authKey: authKey);
 
     final server = Server.create(configPath: configPath);
     await server.start();
@@ -78,19 +87,13 @@ void main() {
 
       // Make the restarted server bind to a random (different) port. It then writes the new port
       // to the endpoint file.
-      final endpoint =
-          json.decode(await endpointFile.readAsString())
-              as Map<String, Object?>;
-      final oldPort = endpoint['port'];
-      endpoint['port'] = 0;
-      await endpointFile.writeAsString(json.encode(endpoint));
+      final oldPort = (await _readTcpEndpoint(configPath)).port;
+      await _writeTcpEndpoint(configPath, port: 0, authKey: authKey);
 
       await server.start();
 
-      final newEndpoint =
-          json.decode(await endpointFile.readAsString())
-              as Map<String, Object?>;
-      expect(newEndpoint['port'], isNot(oldPort));
+      final newPort = (await _readTcpEndpoint(configPath)).port;
+      expect(newPort, isNot(oldPort));
 
       expect(
         await client
@@ -180,10 +183,7 @@ void main() {
       });
     });
 
-    await io.Directory(configPath).create(recursive: true);
-    await io.File('$configPath/local_endpoint.conf').writeAsString(
-      json.encode({'port': server.port, 'auth_key': '00' * 32}),
-    );
+    await _writeTcpEndpoint(configPath, port: server.port, authKey: '00' * 32);
 
     final client = await Client.connect(
       configPath: configPath,
@@ -200,4 +200,51 @@ void main() {
       await server.close();
     }
   });
+}
+
+Future<void> _sanityCheck(String configPath) async {
+  final server = Server.create(configPath: configPath);
+  await server.start();
+  final client = await Client.connect(configPath: configPath);
+
+  expect(
+    await client.invoke(RequestSessionGetStoreDirs()),
+    isA<ResponsePaths>(),
+  );
+
+  await client.close();
+  await server.stop();
+}
+
+String _randomHex(int length) {
+  const alphabet = '0123456789abcdef';
+  final rng = Random();
+  return List.generate(
+    length,
+    (_) => alphabet[rng.nextInt(alphabet.length)],
+  ).join();
+}
+
+Future<void> _writeTcpEndpoint(
+  String configPath, {
+  required int port,
+  required String authKey,
+}) async {
+  final conf = io.File('$configPath/local_endpoint.conf');
+  await conf.create(recursive: true);
+  await conf.writeAsString(
+    json.encode(
+      Uri(
+        scheme: 'tcp',
+        host: '127.0.0.1',
+        port: port,
+        queryParameters: {'auth_key': authKey},
+      ).toString(),
+    ),
+  );
+}
+
+Future<Uri> _readTcpEndpoint(String configPath) async {
+  final conf = io.File('$configPath/local_endpoint.conf');
+  return Uri.parse(json.decode(await conf.readAsString()) as String);
 }

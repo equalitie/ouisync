@@ -50,7 +50,7 @@ class Client {
     Duration? connectTimeout = defaultConnectTimeout,
   }) async {
     final connector = _Connector(
-      endpointPath: '$configPath/local_endpoint.conf',
+      configDir: configPath,
       minDelay: minReconnectDelay,
       maxDelay: maxReconnectDelay,
       timeout: connectTimeout,
@@ -71,8 +71,8 @@ class Client {
     final controller = StreamController<Response>();
     final id = _nextMessageId++;
 
-    controller.onListen =
-        () => unawaited(_onSubscriptionListen(id, request, controller.sink));
+    controller.onListen = () =>
+        unawaited(_onSubscriptionListen(id, request, controller.sink));
 
     controller.onCancel = () => unawaited(_onSubscriptionCancel(id));
 
@@ -305,26 +305,61 @@ class Client {
 
 _minDuration(Duration a, Duration b) => (a < b) ? a : b;
 
-Future<(int, List<int>)> _readLocalEndpoint(String path) async {
-  final file = File(path);
-  final content = await file.readAsString();
-  final raw = json.decode(content);
+final class _ServiceAddress {
+  final InternetAddress address;
+  final int port;
+  final List<int>? authKey;
 
-  if (raw case {'port': int port, 'auth_key': String authKey}) {
-    return (port, HEX.decode(authKey));
-  } else {
-    throw FormatException('invalid local endpoint', content);
+  _ServiceAddress(this.address, [this.port = 0, this.authKey]);
+}
+
+Future<_ServiceAddress> _readServiceAddress(String dir) async {
+  final unixSocket = File('$dir/local_endpoint.sock');
+  if (await unixSocket.exists()) {
+    return _ServiceAddress(
+      InternetAddress(unixSocket.path, type: InternetAddressType.unix),
+    );
   }
+
+  final tcpConf = File('$dir/local_endpoint.conf');
+  final content = await tcpConf.readAsString();
+
+  final raw = json.decode(content);
+  if (raw is! String) {
+    throw FormatException('invalid service address: $raw');
+  }
+
+  final uri = Uri.tryParse(raw);
+
+  if (uri == null) {
+    throw FormatException('invalid service address: $raw');
+  }
+
+  if (uri.scheme != 'tcp') {
+    throw FormatException('invalid service address: $raw - unsupported scheme');
+  }
+
+  if (!uri.queryParameters.containsKey('auth_key')) {
+    throw FormatException(
+      'invalid service address: $raw - missing auth_key query parameter',
+    );
+  }
+
+  final addr = uri.host;
+  final port = uri.port;
+  final authKey = HEX.decode(uri.queryParameters['auth_key']!);
+
+  return _ServiceAddress(InternetAddress(addr), port, authKey);
 }
 
 class _Connector {
-  final String endpointPath;
+  final String configDir;
   final Duration minDelay;
   final Duration maxDelay;
   final Duration? timeout;
 
   const _Connector({
-    required this.endpointPath,
+    required this.configDir,
     this.minDelay = const Duration(milliseconds: 50),
     this.maxDelay = const Duration(seconds: 1),
     this.timeout,
@@ -345,15 +380,15 @@ class _Connector {
       }
 
       try {
-        // Read the endpoint on every attempt, because the server might be listening on a different
-        // port than before (e.g. it had to rebind its listener). If the file doesn't exist yet or
+        // Read the address on every attempt, because the server might be listening on a different
+        // one than before (e.g. it had to rebind its listener). If the file doesn't exist yet or
         // is just being rewritten, the attempt fails and is retried.
-        final (port, authKey) = await _readLocalEndpoint(endpointPath);
+        final addr = await _readServiceAddress(configDir);
 
-        final socket = await Socket.connect(InternetAddress.loopbackIPv4, port);
+        final socket = await Socket.connect(addr.address, addr.port);
         final stream = socket.asBroadcastStream();
 
-        await _authenticate(stream, socket, authKey);
+        await _authenticate(stream, socket, addr.authKey);
 
         return (socket, stream);
       } on SocketException {
@@ -379,8 +414,12 @@ class _Connector {
   Future<void> _authenticate(
     Stream<Uint8List> stream,
     IOSink sink,
-    List<int> authKey,
+    List<int>? authKey,
   ) async {
+    if (authKey == null) {
+      return;
+    }
+
     const challengeSize = 256;
     const proofSize = 32;
 
