@@ -4,29 +4,29 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.equalitie.ouisync.service.Service
 import org.equalitie.ouisync.service.initLog
-import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.fail
-import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Test
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.concurrent.thread
 import kotlin.io.path.createTempDirectory
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
 
 class ClientTest {
     lateinit var tempDir: File
 
-    @BeforeEach
+    @BeforeTest
     fun setup() {
         tempDir = File(createTempDirectory().toString())
         initLog()
     }
 
-    @AfterEach
+    @AfterTest
     fun teardown() {
         tempDir.deleteRecursively()
     }
@@ -59,7 +59,7 @@ class ClientTest {
         // Port 0 can't be connected to. The service binds to a random port instead and writes it to
         // the file (keeping the auth key).
         val authKey = ByteArray(32) { it.toByte() }.toHexString()
-        File("$configDir/local_endpoint.conf").writeText("""{"port":0,"auth_key":"$authKey"}""")
+        writeTcpEndpoint(configDir, 0, authKey)
 
         val client = async { Client.connect(configDir, timeout = 10.seconds) }
         // Let the client read the (stale) endpoint file before the service rewrites it.
@@ -114,8 +114,7 @@ class ClientTest {
         }
 
         val authKey = ByteArray(32) { it.toByte() }.toHexString()
-        File("$configDir/local_endpoint.conf")
-            .writeText("""{"port":${server.localPort},"auth_key":"$authKey"}""")
+        writeTcpEndpoint(configDir, server.localPort, authKey)
 
         try {
             Client.connect(configDir, timeout = 1.seconds)
@@ -125,4 +124,8 @@ class ClientTest {
             serverThread.join()
         }
     }
+}
+
+private fun writeTcpEndpoint(configDir: String, port: Int, authKey: String) {
+    File("$configDir/local_endpoint.conf").writeText(""""tcp://127.0.0.1:$port?auth_key=$authKey"""")
 }
