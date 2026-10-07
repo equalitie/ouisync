@@ -360,6 +360,8 @@ jobs:
                   }
 
                   package ouisync-session
+                  package ouisync-session-jvm
+                  package ouisync-session-android
                   package ouisync-service-common
                   package ouisync-service-jvm
                   package ouisync-service-android
@@ -369,6 +371,18 @@ jobs:
               uses: actions/upload-artifact@v7
               with:
                   path: ouisync-session-${{ steps.version.outputs.version }}.kotlin.tar.gz
+                  archive: false
+
+            - name: Upload session jvm package
+              uses: actions/upload-artifact@v7
+              with:
+                  path: ouisync-session-jvm-${{ steps.version.outputs.version }}.kotlin.tar.gz
+                  archive: false
+
+            - name: Upload session android package
+              uses: actions/upload-artifact@v7
+              with:
+                  path: ouisync-session-android-${{ steps.version.outputs.version }}.kotlin.tar.gz
                   archive: false
 
             - name: Upload service common package

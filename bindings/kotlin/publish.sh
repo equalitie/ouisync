@@ -19,7 +19,9 @@ program=$(basename "$0")
 
 repo="equalitie/ouisync"
 group_path="ie/equalit/ouinet"
-all_packages=(session service-common service-jvm service-android android)
+# `session` is a Kotlin Multiplatform project which is published as one package per target
+# (`session-jvm`, `session-android`) plus the root one (`session`) which ties them together.
+all_packages=(session session-jvm session-android service-common service-jvm service-android android)
 
 central_url="https://central.sonatype.com/api/v1/publisher"
 signing_key_id="F2DDC823"
