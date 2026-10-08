@@ -67,6 +67,35 @@ void main() {
         : false,
   );
 
+  // Connecting to TCP service address with missing or zero port must fail. The endpoint is read on
+  // every connection attempt and an invalid one is retried (the service might not have written the
+  // actual port yet), so the error surfaces once the connect timeout expires.
+  for (final endpoint in ['127.0.0.1', '127.0.0.1:0', '[::1]', '[::1]:0']) {
+    test('connect tcp invalid port ($endpoint)', () async {
+      final configPath = '${temp.path}/config';
+
+      final conf = io.File('$configPath/local_endpoint.conf');
+      await conf.create(recursive: true);
+      await conf.writeAsString(
+        json.encode('tcp://$endpoint?auth_key=${_randomHex(64)}'),
+      );
+
+      final client = await Client.connect(
+        configPath: configPath,
+        connectTimeout: const Duration(milliseconds: 500),
+      );
+
+      try {
+        await expectLater(
+          client.invoke(RequestSessionGetStoreDirs()),
+          throwsA(isA<FormatException>()),
+        );
+      } finally {
+        await client.close();
+      }
+    });
+  }
+
   test('server already running', () async {
     final configPath = '${temp.path}/config';
 
