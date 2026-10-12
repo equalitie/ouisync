@@ -15,7 +15,9 @@ import '../generated/api.g.dart'
         Request,
         Response,
         ResponseNone,
-        RequestCancel;
+        RequestCancel,
+        Unsupported,
+        apiProtocolVersion;
 import 'length_delimited_codec.dart';
 import 'message_codec.dart';
 
@@ -410,11 +412,19 @@ class _Connector {
         final endpoint = await _readServiceEndpoint(configDir);
 
         final socket = await Socket.connect(endpoint.address, endpoint.port);
-        final stream = socket.asBroadcastStream();
 
-        await _authenticate(stream, socket, endpoint.authKey);
+        try {
+          final stream = socket.asBroadcastStream();
+          final reader = _Reader(stream);
 
-        return (socket, stream);
+          await _negotiateProtocolVersion(reader, socket);
+          await _authenticate(reader, socket, endpoint.authKey);
+
+          return (socket, stream);
+        } catch (_) {
+          socket.destroy();
+          rethrow;
+        }
       } on SocketException {
         if (_timedOut(stopwatch)) rethrow;
       } on FileSystemException {
@@ -435,8 +445,32 @@ class _Connector {
     return timeout != null && stopwatch.elapsed >= timeout;
   }
 
+  // Negotiate the API protocol version with the service. See
+  // `service/src/transport/local/protocol_negotiation.rs` for the description of the protocol.
+  Future<int> _negotiateProtocolVersion(_Reader reader, IOSink sink) async {
+    final clientVersion = apiProtocolVersion;
+
+    sink.add(
+      (ByteData(
+        8,
+      )..setUint64(0, clientVersion, Endian.big)).buffer.asUint8List(),
+    );
+
+    final serverVersion = ByteData.sublistView(
+      Uint8List.fromList(await reader.read(8)),
+    ).getUint64(0, Endian.big);
+
+    if (serverVersion != clientVersion) {
+      throw Unsupported(
+        'unsupported protocol version (client: $clientVersion, server: $serverVersion)',
+      );
+    }
+
+    return serverVersion;
+  }
+
   Future<void> _authenticate(
-    Stream<Uint8List> stream,
+    _Reader reader,
     IOSink sink,
     List<int>? authKey,
   ) async {
@@ -449,7 +483,6 @@ class _Connector {
 
     final random = Random.secure();
     final hmac = Hmac(sha256, authKey);
-    final reader = _Reader(stream);
 
     final clientChallenge = List<int>.generate(
       challengeSize,
@@ -514,7 +547,7 @@ class _Reader {
 
     // The connection has been closed (e.g. the server is being stopped).
     if (builder.length < length) {
-      throw const SocketException('connection closed');
+      throw SocketException.closed();
     }
 
     final bytes = builder.takeBytes();

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert' show json;
 import 'dart:io' as io;
 import 'dart:math' show Random;
+import 'dart:typed_data';
 
 import 'package:ouisync/ouisync.dart';
 import 'package:ouisync/src/client.dart';
@@ -95,6 +96,71 @@ void main() {
       }
     });
   }
+
+  // Connecting to a service that uses a different API protocol version must fail.
+  test('connect unsupported protocol version', () async {
+    final configPath = '${temp.path}/config';
+
+    // Fake service which responds with an unsupported protocol version.
+    final server = await io.ServerSocket.bind(
+      io.InternetAddress.loopbackIPv4,
+      0,
+    );
+    final clientVersions = <int>[];
+
+    server.listen((socket) {
+      final bytes = BytesBuilder();
+
+      socket.listen((chunk) {
+        bytes.add(chunk);
+
+        if (bytes.length < 8) {
+          return;
+        }
+
+        clientVersions.add(
+          ByteData.sublistView(bytes.takeBytes()).getUint64(0, Endian.big),
+        );
+
+        socket.add(
+          (ByteData(8)..setUint64(0, apiProtocolVersion + 1, Endian.big)).buffer
+              .asUint8List(),
+        );
+        unawaited(socket.close());
+      });
+    });
+
+    final conf = io.File('$configPath/local_endpoint.conf');
+    await conf.create(recursive: true);
+    await conf.writeAsString(
+      json.encode(
+        Uri(
+          scheme: 'tcp',
+          host: '127.0.0.1',
+          port: server.port,
+          queryParameters: {'auth_key': _randomHex(64)},
+        ).toString(),
+      ),
+    );
+
+    final client = await Client.connect(configPath: configPath);
+
+    try {
+      // Repeat to check the client recovers from the failed connection attempt instead of getting
+      // stuck.
+      for (var i = 0; i < 2; ++i) {
+        await expectLater(
+          client.invoke(RequestSessionGetStoreDirs()),
+          throwsA(isA<Unsupported>()),
+        );
+      }
+
+      expect(clientVersions, equals([apiProtocolVersion, apiProtocolVersion]));
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
 
   test('server already running', () async {
     final configPath = '${temp.path}/config';
@@ -222,16 +288,27 @@ void main() {
   test('connection closed during authentication', () async {
     final configPath = '${temp.path}/config';
 
-    // Fake server which reads the client's challenge and then closes the connection. Reading it
-    // first makes the close clean, so the client sees the end of the stream (not a reset).
+    // Fake server which negotiates the protocol version, reads the client's challenge and then
+    // closes the connection. Reading it first makes the close clean, so the client sees the end of
+    // the stream (not a reset).
     final server =
         await io.ServerSocket.bind(io.InternetAddress.loopbackIPv4, 0);
     server.listen((socket) {
       var received = 0;
+      var negotiated = false;
+
       socket.listen((data) {
         received += data.length;
 
-        if (received >= 256) {
+        if (!negotiated && received >= 8) {
+          negotiated = true;
+          socket.add(
+            (ByteData(8)..setUint64(0, apiProtocolVersion, Endian.big)).buffer
+                .asUint8List(),
+          );
+        }
+
+        if (received >= 8 + 256) {
           unawaited(socket.close());
         }
       });
