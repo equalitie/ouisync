@@ -305,18 +305,18 @@ class Client {
 
 _minDuration(Duration a, Duration b) => (a < b) ? a : b;
 
-final class _ServiceAddress {
+final class _ServiceEndpoint {
   final InternetAddress address;
   final int port;
   final List<int>? authKey;
 
-  _ServiceAddress(this.address, [this.port = 0, this.authKey]);
+  _ServiceEndpoint(this.address, [this.port = 0, this.authKey]);
 }
 
-Future<_ServiceAddress> _readServiceAddress(String dir) async {
+Future<_ServiceEndpoint> _readServiceEndpoint(String dir) async {
   final unixSocket = File('$dir/local_endpoint.sock');
   if (await unixSocket.exists()) {
-    return _ServiceAddress(
+    return _ServiceEndpoint(
       InternetAddress(unixSocket.path, type: InternetAddressType.unix),
     );
   }
@@ -326,7 +326,7 @@ Future<_ServiceAddress> _readServiceAddress(String dir) async {
 
   final raw = json.decode(content);
   if (raw is! String) {
-    throw FormatException('invalid service address: $raw');
+    throw FormatException('invalid service endpoint: $raw');
   }
 
   const unixScheme = 'unix://';
@@ -338,7 +338,7 @@ Future<_ServiceAddress> _readServiceAddress(String dir) async {
       path = '$dir/$path';
     }
 
-    return _ServiceAddress(
+    return _ServiceEndpoint(
       InternetAddress(path, type: InternetAddressType.unix),
     );
   }
@@ -346,16 +346,18 @@ Future<_ServiceAddress> _readServiceAddress(String dir) async {
   final uri = Uri.tryParse(raw);
 
   if (uri == null) {
-    throw FormatException('invalid service address: $raw');
+    throw FormatException('invalid service endpoint: $raw');
   }
 
   if (uri.scheme != 'tcp') {
-    throw FormatException('invalid service address: $raw - unsupported scheme');
+    throw FormatException(
+      'invalid service endpoint: $raw - unsupported scheme',
+    );
   }
 
   if (!uri.queryParameters.containsKey('auth_key')) {
     throw FormatException(
-      'invalid service address: $raw - missing auth_key query parameter',
+      'invalid service endpoint: $raw - missing auth_key query parameter',
     );
   }
 
@@ -364,14 +366,14 @@ Future<_ServiceAddress> _readServiceAddress(String dir) async {
   final port = uri.port;
   if (port == 0) {
     throw FormatException(
-      'invalid service address: $raw - missing or zero port',
+      'invalid service endpoint: $raw - missing or zero port',
     );
   }
 
   final addr = uri.host;
   final authKey = HEX.decode(uri.queryParameters['auth_key']!);
 
-  return _ServiceAddress(InternetAddress(addr), port, authKey);
+  return _ServiceEndpoint(InternetAddress(addr), port, authKey);
 }
 
 class _Connector {
@@ -402,15 +404,15 @@ class _Connector {
       }
 
       try {
-        // Read the address on every attempt, because the server might be listening on a different
+        // Read the endpoint on every attempt, because the server might be listening on a different
         // one than before (e.g. it had to rebind its listener). If the file doesn't exist yet or
         // is just being rewritten, the attempt fails and is retried.
-        final addr = await _readServiceAddress(configDir);
+        final endpoint = await _readServiceEndpoint(configDir);
 
-        final socket = await Socket.connect(addr.address, addr.port);
+        final socket = await Socket.connect(endpoint.address, endpoint.port);
         final stream = socket.asBroadcastStream();
 
-        await _authenticate(stream, socket, addr.authKey);
+        await _authenticate(stream, socket, endpoint.authKey);
 
         return (socket, stream);
       } on SocketException {
