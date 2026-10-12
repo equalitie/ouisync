@@ -2,6 +2,7 @@ mod auth;
 mod client;
 mod endpoint;
 mod net;
+mod protocol_negotiation;
 
 pub use auth::AuthKey;
 pub use client::LocalClient;
@@ -74,12 +75,17 @@ pub(crate) struct AcceptedLocalConnection {
 impl AcceptedLocalConnection {
     /// Finalize accepting the connection.
     pub async fn finalize(mut self) -> Option<(LocalServerReader, LocalServerWriter)> {
+        protocol_negotiation::server(&mut self.stream)
+            .await
+            .inspect_err(|error| tracing::debug!(?error, "failed to negotiate protocol"))
+            .ok()?;
+
         match (&mut self.stream, &self.endpoint) {
             (LocalStream::Tcp(stream), LocalEndpoint::Tcp { auth_key, .. }) => {
                 auth::server(stream, auth_key)
                     .await
                     .inspect_err(|error| {
-                        tracing::debug!(?error, "failed to authenticated client connection")
+                        tracing::debug!(?error, "failed to authenticate client connection")
                     })
                     .ok()?;
             }
@@ -102,6 +108,10 @@ pub async fn connect(
     endpoint: &LocalEndpoint,
 ) -> Result<(LocalClientReader, LocalClientWriter), ClientError> {
     let mut stream = LocalStream::connect(&endpoint.addr())
+        .await
+        .map_err(ClientError::Connect)?;
+
+    let _protocol_version = protocol_negotiation::client(&mut stream)
         .await
         .map_err(ClientError::Connect)?;
 
@@ -258,11 +268,11 @@ mod tests {
         let config_dir = temp_dir.path().join("config");
 
         let service = Service::init_tcp(config_dir.clone()).await;
-        let old_addr = service.local_endpoint().clone();
-        let old_port = tcp_port(&old_addr);
+        let old_endpoint = service.local_endpoint().clone();
+        let old_port = tcp_port(&old_endpoint);
         let runner = ServiceRunner::start(service);
 
-        let mut old_client = TestClient::connect(&old_addr).await;
+        let mut old_client = TestClient::connect(&old_endpoint).await;
         old_client
             .invoke::<Vec<PathBuf>>(MessageId::next(), Request::SessionGetStoreDirs)
             .await
@@ -286,12 +296,12 @@ mod tests {
 
         // A new client finds the new port in the endpoint file. Like the real clients, retry reading
         // it, because it might be just being rewritten.
-        let new_addr = time::timeout(Duration::from_secs(5), async {
+        let new_endpoint = time::timeout(Duration::from_secs(5), async {
             loop {
-                if let Ok(addr) = service::service_addr(&config_dir).await
-                    && tcp_port(&addr) != old_port
+                if let Ok(endpoint) = service::service_endpoint(&config_dir).await
+                    && tcp_port(&endpoint) != old_port
                 {
-                    break addr;
+                    break endpoint;
                 }
 
                 time::sleep(Duration::from_millis(50)).await;
@@ -300,7 +310,7 @@ mod tests {
         .await
         .unwrap();
 
-        let mut new_client = TestClient::connect(&new_addr).await;
+        let mut new_client = TestClient::connect(&new_endpoint).await;
         new_client
             .invoke::<Vec<PathBuf>>(MessageId::next(), Request::SessionGetStoreDirs)
             .await
