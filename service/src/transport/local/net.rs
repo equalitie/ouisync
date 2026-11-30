@@ -131,6 +131,8 @@ impl LocalListener {
                     fs::create_dir_all(dir).await?;
                 }
 
+                remove_stale_socket(&path).await?;
+
                 Ok(Self::Unix(UnixListener::bind(path)?))
             }
         }
@@ -160,6 +162,42 @@ impl LocalListener {
             }
         }
     }
+}
+
+/// Removes the unix socket file at `path` if it's been left behind by a listener which no longer
+/// exists (e.g. the service crashed, or the listener's socket got invalidated and is being rebound).
+/// Otherwise binding to it would fail with `AddrInUse`. The file is left alone if it's not a socket
+/// or if something is still listening on it, in which case the subsequent bind fails as before.
+#[cfg(unix)]
+async fn remove_stale_socket(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::FileTypeExt;
+
+    match fs::symlink_metadata(path).await {
+        Ok(metadata) if metadata.file_type().is_socket() => (),
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    }
+
+    match UnixStream::connect(path).await {
+        // Nobody is listening on the socket so it's stale.
+        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
+            tracing::debug!(?path, "removing stale unix socket");
+
+            match fs::remove_file(path).await {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            }
+        }
+        // Either something is listening on it or we can't tell. Leave it to the bind.
+        Ok(_) | Err(_) => Ok(()),
+    }
+}
+
+#[cfg(not(unix))]
+async fn remove_stale_socket(_path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 pub(super) enum LocalIo<Tcp, Unix> {

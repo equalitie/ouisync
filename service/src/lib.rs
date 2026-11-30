@@ -318,7 +318,8 @@ where
 /// giving up, since giving up here would mean no local client (i.e. the app's own UI) could ever
 /// talk to this service again until restarted.
 ///
-/// The old listener needs to be dropped before calling this, otherwise its port counts as taken.
+/// The old listener needs to be dropped before calling this, otherwise its port counts as taken
+/// (or, for a unix socket, its socket file isn't considered stale and so isn't removed).
 async fn rebind_local_server(endpoint: LocalEndpoint, config: &ConfigStore) -> LocalServer {
     const MIN_DELAY: Duration = Duration::from_millis(50);
     const MAX_DELAY: Duration = Duration::from_secs(5);
@@ -466,6 +467,27 @@ mod tests {
             LocalEndpoint::Tcp { addr, .. } => addr.port(),
             LocalEndpoint::Unix(_) => panic!("not a TCP endpoint"),
         }
+    }
+
+    #[cfg(unix)]
+    fn unix_path(endpoint: &LocalEndpoint) -> &Path {
+        match endpoint {
+            LocalEndpoint::Unix(path) => path,
+            LocalEndpoint::Tcp { .. } => panic!("not a unix endpoint"),
+        }
+    }
+
+    /// Initializes the service with the local server listening on a unix socket (regardless of the
+    /// default transport on the current platform).
+    #[cfg(unix)]
+    async fn init_unix_service(config_dir: PathBuf) -> Service {
+        ConfigStore::new(config_dir.clone())
+            .entry(LOCAL_ENDPOINT_KEY)
+            .set(&LocalEndpoint::Unix(unix_socket_name()))
+            .await
+            .unwrap();
+
+        Service::init(config_dir).await.unwrap()
     }
 
     // A local client which connects but never authenticates must not block closing the service.
@@ -642,6 +664,153 @@ mod tests {
 
             runner.stop().await.close().await;
         }
+    }
+
+    // A unix socket left behind by a service which is no longer running (e.g. because it crashed)
+    // doesn't prevent starting a new one.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn init_with_stale_unix_socket() {
+        let temp_dir = TempDir::new().unwrap();
+        let config_dir = temp_dir.path().join("config");
+        let socket_path = config_dir.join(unix_socket_name());
+
+        fs::create_dir_all(&config_dir).await.unwrap();
+        drop(std::os::unix::net::UnixListener::bind(&socket_path).unwrap());
+        assert!(fs::try_exists(&socket_path).await.unwrap());
+
+        let mut service = init_unix_service(config_dir).await;
+        assert_eq!(unix_path(service.local_endpoint()), socket_path);
+
+        let endpoint = service.local_endpoint().clone();
+        let runner = ServiceRunner::start(service);
+
+        transport::local::connect(&endpoint)
+            .await
+            .expect("failed to connect");
+
+        service = runner.stop().await;
+        service.close().await;
+    }
+
+    // The socket file of a running service is not considered stale.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn already_running_unix() {
+        let temp_dir = TempDir::new().unwrap();
+        let config_dir = temp_dir.path().join("config");
+
+        let mut service0 = init_unix_service(config_dir.clone()).await;
+
+        assert_matches!(
+            Service::init(config_dir).await.map(|_| ()),
+            Err(Error::ServiceAlreadyRunning)
+        );
+
+        service0.close().await;
+    }
+
+    // Like `rebind_local_server` but with a unix socket, whose file stays behind after the old
+    // listener is dropped.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn rebind_local_server_unix() {
+        let temp_dir = TempDir::new().unwrap();
+        let mut service = init_unix_service(temp_dir.path().join("config")).await;
+        let endpoint = service.local_endpoint().clone();
+
+        service.local_server = None;
+        assert!(fs::try_exists(unix_path(&endpoint)).await.unwrap());
+
+        let server = time::timeout(
+            Duration::from_secs(5),
+            super::rebind_local_server(service.local_endpoint.clone(), &service.state.config),
+        )
+        .await
+        .expect("rebind_local_server timed out");
+
+        assert_eq!(server.endpoint(), &endpoint);
+        service.local_server = Some(server);
+
+        let runner = ServiceRunner::start(service);
+
+        transport::local::connect(&endpoint)
+            .await
+            .expect("failed to connect after rebind");
+
+        let mut service = runner.stop().await;
+        service.close().await;
+    }
+
+    // Like `run_rebinds_missing_local_server_on_start` but with a unix socket.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_rebinds_missing_local_server_on_start_unix() {
+        let temp_dir = TempDir::new().unwrap();
+        let mut service = init_unix_service(temp_dir.path().join("config")).await;
+        let endpoint = service.local_endpoint().clone();
+
+        service.local_server = None;
+
+        let runner = ServiceRunner::start(service);
+
+        let connect = async {
+            loop {
+                match transport::local::connect(&endpoint).await {
+                    Ok(_) => break,
+                    Err(_) => time::sleep(Duration::from_millis(10)).await,
+                }
+            }
+        };
+        time::timeout(Duration::from_secs(5), connect)
+            .await
+            .expect("listener never came back up after restart with a missing listener");
+
+        let mut service = runner.stop().await;
+        assert_eq!(service.local_endpoint(), &endpoint);
+        service.close().await;
+    }
+
+    // Like `close_with_unauthenticated_local_client` but with a unix socket client which never
+    // completes the protocol negotiation.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn close_with_stalled_unix_client() {
+        let temp_dir = TempDir::new().unwrap();
+        let service = init_unix_service(temp_dir.path().join("config")).await;
+        let path = unix_path(service.local_endpoint()).to_owned();
+        let runner = ServiceRunner::start(service);
+
+        let _client = tokio::net::UnixStream::connect(&path).await.unwrap();
+        // Give the service time to accept the connection.
+        time::sleep(Duration::from_millis(100)).await;
+
+        let mut service = runner.stop().await;
+        time::timeout(Duration::from_secs(5), service.close())
+            .await
+            .unwrap();
+    }
+
+    // Like `unauthenticated_local_client_times_out` but with a unix socket client which never
+    // completes the protocol negotiation.
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn stalled_unix_client_times_out() {
+        let temp_dir = TempDir::new().unwrap();
+        let service = init_unix_service(temp_dir.path().join("config")).await;
+        let path = unix_path(service.local_endpoint()).to_owned();
+        let runner = ServiceRunner::start(service);
+
+        let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
+
+        // The service closes the connection, so reading returns EOF (or an error).
+        let mut buffer = [0; 1];
+        let result = time::timeout(Duration::from_secs(60), client.read(&mut buffer))
+            .await
+            .unwrap();
+        assert_matches!(result, Ok(0) | Err(_));
+
+        runner.stop().await.close().await;
     }
 
     #[tokio::test]
