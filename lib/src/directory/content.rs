@@ -174,16 +174,20 @@ fn check_replace(old: &EntryData, new: &EntryData) -> Result<ReplaceInstructions
             replace: true,
             bump: VersionVector::new(),
         }),
-        // Replacing tombstone with a directory with the same version vector is a special case
-        // that's allowed only to support merging: forked directory is created with the same version
-        // vector as the existing tombstone, or empty version vector if no such tombstone exists.
-        (Some(Ordering::Equal), EntryData::Directory(_), EntryData::Tombstone(_)) => {
-            Ok(ReplaceInstructions {
-                old_blob_id: None,
-                replace: true,
-                bump: VersionVector::new(),
-            })
-        }
+        // Replacing tombstone or file with a directory with the same version vector is a special
+        // case that's allowed only to support merging: forked directory is created with the same
+        // version vector as the existing tombstone or outdated file (one that's happens-before the
+        // directory being forked), or empty version vector if no such entry exists. The directory's
+        // version vector is then bumped once its content is fully merged.
+        (
+            Some(Ordering::Equal),
+            EntryData::Directory(_),
+            EntryData::Tombstone(_) | EntryData::File(_),
+        ) => Ok(ReplaceInstructions {
+            old_blob_id: old.blob_id().copied(),
+            replace: true,
+            bump: VersionVector::new(),
+        }),
         (Some(Ordering::Equal | Ordering::Less), EntryData::File(new), EntryData::File(old))
             if new.blob_id == old.blob_id =>
         {

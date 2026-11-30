@@ -474,7 +474,7 @@ impl Directory {
         src_vv: VersionVector,
     ) -> Result<Self> {
         let new_lock = self.branch().locker().read(src_blob_id).await;
-        let (mut tx, old_lock, old_vv) = self.begin_fork(name).await?;
+        let (mut tx, old_lock, old_vv) = self.begin_fork(name, &src_vv).await?;
         let mut changeset = Changeset::new();
 
         let (dir, content) = if let Some(old_lock) = old_lock {
@@ -502,7 +502,7 @@ impl Directory {
                 &mut changeset,
                 name.to_owned(),
                 src_blob_id,
-                &VersionVector::new(),
+                &old_vv,
             )
             .await?
         };
@@ -519,6 +519,7 @@ impl Directory {
     async fn begin_fork(
         &mut self,
         name: &str,
+        src_vv: &VersionVector,
     ) -> Result<(WriteTransaction, Option<ReadLock>, VersionVector)> {
         let mut old_blob_id = match self.lookup(name) {
             Ok(EntryRef::Directory(entry)) => Some(*entry.blob_id()),
@@ -554,7 +555,12 @@ impl Directory {
                     old_blob_id = None;
                     continue;
                 }
-                // Can't fork directory over existing file
+                // Forking directory over outdated file replaces the file. The forked directory
+                // is created with the file's version vector.
+                (Ok(EntryRef::File(entry)), None) if src_vv > entry.version_vector() => {
+                    return Ok((tx, None, entry.version_vector().clone()));
+                }
+                // Can't fork directory over concurrent or newer file
                 (Ok(EntryRef::File(_)), _) => return Err(Error::EntryExists),
                 (Err(error), _) => return Err(error),
             }

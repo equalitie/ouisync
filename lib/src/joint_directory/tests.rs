@@ -1153,8 +1153,6 @@ async fn merge_file_over_outdated_directory() {
     assert!(root_a.lookup("config").unwrap().is_file());
 }
 
-// FIXME: forking directory over outdated file is currently broken.
-#[ignore]
 #[tokio::test]
 async fn merge_directory_over_outdated_file() {
     test_utils::init_log();
