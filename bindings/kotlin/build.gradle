@@ -4,9 +4,7 @@ plugins {
     // obscure errors during builds, for some reason.
 
     id 'com.diffplug.spotless' version '7.2.1'
-    id 'io.github.gradle-nexus.publish-plugin' version '2.0.0'
     id 'maven-publish'
-    id 'signing'
     id 'dokka-convention'
 }
 
@@ -70,35 +68,3 @@ tasks.register('printVersion') {
         println version
     }
 }
-
-// Use system environment variables for signing and publishing
-ext {
-    ossrhUsername = System.getenv('OSSRH_USERNAME')
-    ossrhPassword = System.getenv('OSSRH_PASSWORD')
-    sonatypeStagingProfileId = System.getenv('SONATYPE_STAGING_PROFILE_ID')
-    signingKey = System.getenv('SIGNING_KEY')
-    signingKeyId = System.getenv('SIGNING_KEY_ID')
-    signingPassword = System.getenv('SIGNING_PASSWORD')
-}
-
-// Set up Sonatype repository
-nexusPublishing {
-    repositories {
-        sonatype {
-            stagingProfileId = sonatypeStagingProfileId
-            username = ossrhUsername
-            password = ossrhPassword
-            nexusUrl.set(uri("https://ossrh-staging-api.central.sonatype.com/service/local/"))
-            snapshotRepositoryUrl.set(uri("https://central.sonatype.com/repository/maven-snapshots/"))
-        }
-    }
-}
-
-// The publications of all the subprojects are registered in this project, so signing is configured
-// here too.
-signing {
-    // Only require signing when publishing to sonatype, not local. Note this needs to be a closure
-    // so it's evaluated only after the task graph has been populated.
-    required = { gradle.taskGraph.allTasks.any { it.name.endsWith('ToSonatypeRepository') } }
-}
-

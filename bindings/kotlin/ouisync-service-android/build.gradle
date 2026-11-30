@@ -162,7 +162,7 @@ android.buildTypes.all { buildType ->
 tasks.named('clean') { delete rustOutputDir }
 
 //--------------------------------------------------------------------------------------------------
-// Publication and signing
+// Publication
 
 // Only the release variant is published (see `singleVariant` above).
 afterEvaluate {
@@ -207,16 +207,4 @@ afterEvaluate {
             }
         }
     }
-}
-
-project.parent.signing {
-    if (project.signingKey) {
-        useInMemoryPgpKeys(
-            project.signingKeyId,
-            project.signingKey,
-            project.signingPassword
-        )
-    }
-
-    sign project.publishing.publications
 }

@@ -97,14 +97,6 @@ project.parent.publishing {
     }
 }
 
-project.parent.signing {
-    if (project.signingKey) {
-        useInMemoryPgpKeys(signingKeyId, signingKey, signingPassword)
-    }
-
-    sign project.publishing.publications
-}
-
 tasks.register('generateApi', Exec) {
     description = 'Generate the API classes'
     group = 'Build'
