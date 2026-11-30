@@ -41,7 +41,7 @@ java {
 }
 
 //--------------------------------------------------------------------------------------------------
-// Publication and signing
+// Publication
 
 project.parent.publishing {
     publications {
@@ -77,14 +77,6 @@ project.parent.publishing {
             }
         }
     }
-}
-
-project.parent.signing {
-    if (project.signingKey) {
-        useInMemoryPgpKeys(signingKeyId, signingKey, signingPassword)
-    }
-
-    sign project.publishing.publications
 }
 
 dokka {

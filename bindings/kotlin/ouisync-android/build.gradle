@@ -93,14 +93,6 @@ afterEvaluate {
     }
 }
 
-project.parent.signing {
-    if (project.signingKey) {
-        useInMemoryPgpKeys(signingKeyId, signingKey, signingPassword)
-    }
-
-    sign project.publishing.publications
-}
-
 dokka {
     dokkaSourceSets.configureEach {
         includes.from("Module.md")
