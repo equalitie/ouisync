@@ -226,3 +226,17 @@ them with `-P<name>=<value>`, e.g.
 By default, `ouisync-service-jvm` contains the native library for the host platform only. The
 published package contains the libraries for all the supported platforms, which are built on CI
 and packaged using `ouisync.nativeLibsDir`.
+
+### Publishing
+
+The packages are built (unsigned) on CI when a version tag is pushed and attached to the GitHub
+release. `publish.sh` downloads them from the release, signs them and uploads them to Maven Central,
+so the published packages are exactly the ones built on CI:
+
+- `./publish.sh --all` to publish all the packages from the latest release.
+- `./publish.sh --tag v1.2.3 session service-jvm` to publish only some packages from a specific
+  release.
+- `./publish.sh --dry-run --all` to create the signed bundle without uploading it.
+
+The uploaded deployment then needs to be released manually on the
+[Central Portal](https://central.sonatype.com/publishing/deployments).
