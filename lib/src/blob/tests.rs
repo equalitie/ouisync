@@ -15,7 +15,7 @@ use rand::{distr::StandardUniform, prelude::*};
 use tempfile::TempDir;
 use test_strategy::proptest;
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn empty_blob() {
     let (_, _base_dir, store, [branch]) = setup(0).await;
 
@@ -226,7 +226,7 @@ async fn seek_from_current(
     store.close().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn seek_after_end() {
     let (_, _base_dir, store, [branch]) = setup(0).await;
 
@@ -257,7 +257,7 @@ async fn seek_after_end() {
     store.close().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn seek_before_start() {
     let (_, _base_dir, store, [branch]) = setup(0).await;
     let mut tx = store.begin_write().await.unwrap();
@@ -287,7 +287,7 @@ async fn seek_before_start() {
     store.close().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn truncate_to_empty() {
     let (mut rng, _base_dir, store, [branch]) = setup(0).await;
     let mut tx = store.begin_write().await.unwrap();
@@ -325,7 +325,7 @@ async fn truncate_to_empty() {
     store.close().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn truncate_to_shorter() {
     let (mut rng, _base_dir, store, [branch]) = setup(0).await;
     let mut tx = store.begin_write().await.unwrap();
@@ -366,7 +366,7 @@ async fn truncate_to_shorter() {
     store.close().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn truncate_marks_as_dirty() {
     let (mut rng, _base_dir, store, [branch]) = setup(0).await;
     let mut tx = store.begin_write().await.unwrap();
@@ -389,7 +389,7 @@ async fn truncate_marks_as_dirty() {
     store.close().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn modify_blob() {
     init_log();
     let (mut rng, _base_dir, store, [branch]) = setup(0).await;
@@ -449,7 +449,7 @@ async fn modify_blob() {
     store.close().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn append() {
     let (mut rng, _base_dir, store, [branch]) = setup(0).await;
 
@@ -544,7 +544,7 @@ mod append_after_flush_to_partial_block {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn write_reopen_and_read() {
     let (mut rng, _base_dir, store, [branch]) = setup(0).await;
     let mut tx = store.begin_write().await.unwrap();
@@ -658,7 +658,7 @@ async fn fork_and_write_case(
 
 // TODO: test that fork() doesn't create new blocks
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn fork_is_idempotent() {
     let (mut rng, _base_dir, store, [src_branch, dst_branch]) = setup(0).await;
 
@@ -685,7 +685,7 @@ async fn fork_is_idempotent() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn fork_then_remove_src_branch() {
     let (mut rng, _base_dir, store, [src_branch, dst_branch]) = setup(0).await;
 
@@ -732,7 +732,7 @@ async fn fork_then_remove_src_branch() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn block_ids_test() {
     let (mut rng, _base_dir, store, [branch]) = setup(0).await;
 
@@ -766,7 +766,7 @@ async fn block_ids_test() {
     store.close().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn block_ids_of_identical_blobs_in_the_same_branch() {
     let (mut rng, _base_dir, store, [branch]) = setup(0).await;
 
@@ -814,7 +814,7 @@ async fn block_ids_of_identical_blobs_in_the_same_branch() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn block_ids_of_identical_blobs_in_different_branches() {
     let (mut rng, _base_dir, store, [branch_0, branch_1]) = setup(0).await;
 
@@ -867,7 +867,7 @@ mod block_ids_of_identical_blobs_with_different_history {
 
     // Truncate and write the new content into a reopened blob (this is what `Directory` does when
     // saving its content).
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn truncate_and_write() {
         let (mut rng, _base_dir, store, [branch_0, branch_1]) = setup(0).await;
 
@@ -898,7 +898,7 @@ mod block_ids_of_identical_blobs_with_different_history {
     }
 
     // Truncate a blob whose first block is not cached.
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn truncate_only() {
         let (mut rng, _base_dir, store, [branch_0, branch_1]) = setup(0).await;
 
@@ -960,7 +960,7 @@ mod block_ids_of_identical_blobs_with_different_history {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn block_ids_of_identical_blocks_in_the_same_blob() {
     let (mut rng, _base_dir, store, [branch]) = setup(0).await;
 

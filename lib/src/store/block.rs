@@ -146,7 +146,7 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn write_and_read_block() {
         let (_base_dir, pool) = setup().await;
 
@@ -168,7 +168,7 @@ mod tests {
         assert_eq!(&content[..], &block.content[..]);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn try_read_missing_block() {
         let (_base_dir, pool) = setup().await;
 
@@ -185,7 +185,7 @@ mod tests {
         }
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn try_write_existing_block() {
         let (_base_dir, pool) = setup().await;
 

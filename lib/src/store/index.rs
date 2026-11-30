@@ -151,7 +151,7 @@ mod tests {
     use tempfile::TempDir;
     use test_strategy::proptest;
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn compute_summary_from_empty_leaf_nodes() {
         let (_base_dir, pool) = setup().await;
         let mut conn = pool.acquire().await.unwrap();
@@ -168,7 +168,7 @@ mod tests {
         assert_eq!(summary.block_presence, MultiBlockPresence::None);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn compute_summary_from_incomplete_leaf_nodes() {
         let (_base_dir, pool) = setup().await;
         let mut conn = pool.acquire().await.unwrap();
@@ -187,7 +187,7 @@ mod tests {
         assert_eq!(summary, Summary::INCOMPLETE);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn compute_summary_from_complete_leaf_nodes_with_all_missing_blocks() {
         let (_base_dir, pool) = setup().await;
 
@@ -214,7 +214,7 @@ mod tests {
         assert_eq!(summary.block_presence, MultiBlockPresence::None);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn compute_summary_from_complete_leaf_nodes_with_some_present_blocks() {
         let (_base_dir, pool) = setup().await;
 
@@ -243,7 +243,7 @@ mod tests {
         assert_matches!(summary.block_presence, MultiBlockPresence::Some(_));
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn compute_summary_from_complete_leaf_nodes_with_all_present_blocks() {
         let (_base_dir, pool) = setup().await;
 
@@ -271,7 +271,7 @@ mod tests {
         assert_eq!(summary.block_presence, MultiBlockPresence::Full);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn compute_summary_from_empty_inner_nodes() {
         let (_base_dir, pool) = setup().await;
         let mut conn = pool.acquire().await.unwrap();
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(summary.block_presence, MultiBlockPresence::None);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn compute_summary_from_incomplete_inner_nodes() {
         let (_base_dir, pool) = setup().await;
         let mut conn = pool.acquire().await.unwrap();
@@ -307,7 +307,7 @@ mod tests {
         assert_eq!(summary, Summary::INCOMPLETE);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn compute_summary_from_complete_inner_nodes_with_all_missing_blocks() {
         let (_base_dir, pool) = setup().await;
 
@@ -347,7 +347,7 @@ mod tests {
         assert_eq!(summary.block_presence, MultiBlockPresence::None);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn compute_summary_from_complete_inner_nodes_with_some_present_blocks() {
         let (_base_dir, pool) = setup().await;
 
@@ -408,7 +408,7 @@ mod tests {
         assert_matches!(summary.block_presence, MultiBlockPresence::Some(_));
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn compute_summary_from_complete_inner_nodes_with_all_present_blocks() {
         let (_base_dir, pool) = setup().await;
 

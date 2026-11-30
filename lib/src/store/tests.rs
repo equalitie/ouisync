@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use tempfile::TempDir;
 use test_strategy::{Arbitrary, proptest};
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn link_and_find_block() {
     let (_base_dir, store) = setup().await;
     let branch_id = PublicKey::random();
@@ -39,7 +39,7 @@ async fn link_and_find_block() {
     assert_eq!(r, (block_id, SingleBlockPresence::Present));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn rewrite_locator() {
     for _ in 0..32 {
         let (_base_dir, store) = setup().await;
@@ -74,7 +74,7 @@ async fn rewrite_locator() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_locator() {
     let (_base_dir, store) = setup().await;
     let branch_id = PublicKey::random();
@@ -123,7 +123,7 @@ async fn remove_locator() {
     assert_eq!(0, count_child_nodes(&mut tx).await.unwrap());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_block() {
     let (_base_dir, store) = setup().await;
 
@@ -181,7 +181,7 @@ async fn remove_block() {
     assert!(!tx.block_exists(&block_id).await.unwrap());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn overwrite_block() {
     let (_base_dir, store) = setup().await;
     let mut rng = rand::rng();
@@ -230,7 +230,7 @@ async fn overwrite_block() {
 }
 
 #[ignore]
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn fallback() {
     test_utils::init_log();
     let mut rng = StdRng::seed_from_u64(0);

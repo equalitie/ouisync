@@ -240,14 +240,14 @@ mod tests {
     use assert_matches::assert_matches;
     use tempfile::TempDir;
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn ensure_root_directory_exists() {
         let (_base_dir, branch) = setup().await;
         let dir = branch.ensure_directory_exists("/".into()).await.unwrap();
         assert_eq!(dir.blob_id(), &BlobId::ROOT);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn ensure_subdirectory_exists() {
         let (_base_dir, branch) = setup().await;
 
@@ -262,7 +262,7 @@ mod tests {
         let _ = root.lookup("dir").unwrap();
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn attempt_to_modify_file_on_read_only_branch() {
         let (_base_dir, branch) = setup().await;
 

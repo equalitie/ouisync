@@ -249,7 +249,7 @@ mod tests {
         assert_eq!(*EMPTY_INNER_HASH, InnerNodes::default().hash())
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn create_new_inner_node() {
         let (_base_dir, pool) = setup().await;
 
@@ -278,7 +278,7 @@ mod tests {
         }
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn create_existing_inner_node() {
         let (_base_dir, pool) = setup().await;
 
@@ -309,7 +309,7 @@ mod tests {
         }
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn attempt_to_create_conflicting_node() {
         let (_base_dir, pool) = setup().await;
 

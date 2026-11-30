@@ -878,7 +878,7 @@ mod tests {
             case(TaskOrder::RemoteThenLocal).await
         }
 
-        #[tokio::test(flavor = "multi_thread")]
+        #[tokio::test]
         async fn concurrent() {
             case(TaskOrder::Concurrent).await
         }
@@ -1160,7 +1160,7 @@ mod tests {
         }
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn save_valid_blocks() {
         crate::test_utils::init_log();
 

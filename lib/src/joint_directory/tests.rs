@@ -17,7 +17,7 @@ use futures_util::future;
 use rand::{SeedableRng, rngs::StdRng};
 use tempfile::TempDir;
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn no_conflict() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -48,7 +48,7 @@ async fn no_conflict() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn conflict_independent_files() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -109,7 +109,7 @@ async fn conflict_independent_files() {
     assert_unique_and_ordered(2, root.entries());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn conflict_forked_files() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -158,7 +158,7 @@ async fn conflict_forked_files() {
     assert_unique_and_ordered(2, root.entries());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn conflict_directories() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -179,7 +179,7 @@ async fn conflict_directories() {
     assert_eq!(directories[0].unique_name(), "dir");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn conflict_file_and_single_version_directory() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -232,7 +232,7 @@ async fn conflict_file_and_single_version_directory() {
     assert_eq!(entry.entry_type(), EntryType::Directory);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn conflict_file_and_multi_version_directory() {
     let (_base_dir, mut branches): (_, [_; 3]) = setup().await;
 
@@ -276,7 +276,7 @@ async fn conflict_file_and_multi_version_directory() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn conflict_identical_versions() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -325,7 +325,7 @@ async fn conflict_identical_versions() {
 // TODO: test conflict_multiple_files_and_directories
 // TODO: test conflict_file_with_name_containing_branch_prefix
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn cd_into_concurrent_directory() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -347,7 +347,7 @@ async fn cd_into_concurrent_directory() {
     assert_eq!(entries[1].name(), "dog.jpg");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_locally_non_existing_file() {
     // 0 - local, 1 - remote
     let (_base_dir, [branch0, branch1]) = setup().await;
@@ -388,7 +388,7 @@ async fn merge_locally_non_existing_file() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_locally_older_file() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -442,7 +442,7 @@ async fn merge_locally_older_file() {
     assert!(local_vv >= remote_vv, "{local_vv:?} >= {remote_vv:?}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_locally_newer_file() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -488,7 +488,7 @@ async fn merge_locally_newer_file() {
 mod attempt_to_merge_concurrent_file {
     use super::*;
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn in_root() {
         test_utils::init_log();
 
@@ -496,7 +496,7 @@ mod attempt_to_merge_concurrent_file {
         case(local_branch, remote_branch, "/").await;
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn in_subdirectory() {
         test_utils::init_log();
 
@@ -777,7 +777,7 @@ mod merge_is_idempotent {
     case!(file_and_dir_with_file, &["file-a.txt"], &["dir/file-b.txt"]);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_create_file_roundtrip() {
     let (_base_dir, [branch_l, branch_r]) = setup().await;
 
@@ -828,7 +828,7 @@ async fn merge_create_file_roundtrip() {
     assert_eq!(vv_r_2, vv_r_1);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_create_and_remove_file() {
     let (_base_dir, [branch_l, branch_r]) = setup().await;
 
@@ -876,7 +876,7 @@ async fn merge_create_and_remove_file() {
     assert_eq!(vv_l, vv_r);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_remote_only() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -896,7 +896,7 @@ async fn merge_remote_only() {
     local_root.lookup("cat.jpg").unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_sequential_modifications() {
     let (_base_dir, [branch0, branch1]) = setup_with_rng(StdRng::seed_from_u64(0)).await;
 
@@ -944,7 +944,7 @@ async fn merge_sequential_modifications() {
     assert_eq!(content, b"v1");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_concurrent_directories() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -985,7 +985,7 @@ async fn merge_concurrent_directories() {
     dir.lookup("cat.jpg").unwrap().file().unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_file_and_tombstone() {
     // Create two branches.
     let (_base_dir, [branch_l, branch_r]) = setup().await;
@@ -1022,7 +1022,7 @@ async fn merge_file_and_tombstone() {
     assert!(entry.is_tombstone());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_moved_file() {
     // Create two branches.
     let (_base_dir, [branch0, branch1]) = setup().await;
@@ -1304,7 +1304,7 @@ mod merge_concurrent_update_and_delete {
 
 // Moving an entry created by another writer must not change the version of that writer in the
 // root version vector (a local operation must change only the version of the local writer).
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_entry_created_by_other_writer() {
     let (_base_dir, [branch_a, branch_b]) = setup().await;
 
@@ -1333,7 +1333,7 @@ async fn move_entry_created_by_other_writer() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_non_empty_subdirectory() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 

@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use tempfile::TempDir;
 use tracing::Instrument;
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn create_and_list_entries() {
     let (_base_dir, branch) = setup().await;
 
@@ -52,7 +52,7 @@ async fn create_and_list_entries() {
 }
 
 // TODO: test update existing directory
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn add_entry_to_existing_directory() {
     let (_base_dir, branch) = setup().await;
 
@@ -76,7 +76,7 @@ async fn add_entry_to_existing_directory() {
     assert!(dir.lookup("two.txt").is_ok());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_file() {
     let (_base_dir, branch) = setup().await;
 
@@ -120,7 +120,7 @@ async fn remove_file() {
 }
 
 // Rename a file without moving it to another directory.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn rename_file() {
     crate::test_utils::init_log();
 
@@ -175,7 +175,7 @@ async fn rename_file() {
     assert_matches!(src_entry, EntryRef::Tombstone(_));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_file_within_branch() {
     let (_base_dir, branch) = setup().await;
 
@@ -266,7 +266,7 @@ async fn move_file_within_branch() {
 //     $ touch dir/cow.txt
 //     $ mkdir dst
 //     $ mv dir dst/
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_non_empty_directory() {
     let (_base_dir, branch) = setup().await;
 
@@ -326,7 +326,7 @@ async fn move_non_empty_directory() {
     assert_eq!(&file_id, file.blob_id());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_subdirectory() {
     let (_base_dir, branch) = setup().await;
 
@@ -356,7 +356,7 @@ async fn remove_subdirectory() {
     assert_matches!(parent_dir.lookup(name), Ok(EntryRef::Tombstone(_)));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn fork_sanity_check() {
     test_utils::init_log();
 
@@ -421,7 +421,7 @@ async fn fork_sanity_check() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn fork_over_tombstone() {
     init_log();
 
@@ -459,7 +459,7 @@ async fn fork_over_tombstone() {
     assert_matches!(root0.lookup("dir"), Ok(EntryRef::Directory(_)));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn fork_over_existing_directory() {
     let (_base_dir, [branch0, branch1]) = setup_multiple().await;
 
@@ -479,7 +479,7 @@ async fn fork_over_existing_directory() {
     assert_eq!(dir0.blob_id(), dir1.blob_id());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn modify_directory_concurrently() {
     let (_base_dir, branch) = setup().await;
     let mut root = branch.open_or_create_root().await.unwrap();
@@ -513,7 +513,7 @@ async fn modify_directory_concurrently() {
     assert_eq!(file1.read_to_end().await.unwrap(), b"hello");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_remote_only_entry() {
     let (_base_dir, local_branch) = setup().await;
 
@@ -536,7 +536,7 @@ async fn remove_remote_only_entry() {
     assert!(*local_vv > remote_vv);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_concurrent_entry() {
     init_log();
 
@@ -563,7 +563,7 @@ async fn remove_concurrent_entry() {
 
 // Removing a remote entry that has already been forked into the local branch (but not modified
 // locally) removes the local copy as well.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_remote_entry_already_forked() {
     let (_base_dir, [local_branch, remote_branch]) = setup_multiple::<2>().await;
 
@@ -594,7 +594,7 @@ async fn remove_remote_entry_already_forked() {
     assert!(*local_vv > remote_vv);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_non_existing_local_entry() {
     let (_base_dir, local_branch) = setup().await;
     let mut root = local_branch.open_or_create_root().await.unwrap();
@@ -610,7 +610,7 @@ async fn remove_non_existing_local_entry() {
     assert!(vv1 > vv0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn create_tombstone_over_non_existing_entry() {
     let (_base_dir, local_branch) = setup().await;
     let mut root = local_branch.open_or_create_root().await.unwrap();
@@ -631,7 +631,7 @@ async fn create_tombstone_over_non_existing_entry() {
     assert_matches!(root.lookup(name), Ok(EntryRef::Tombstone(_)));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn create_tombstone_over_existing_entry() {
     let (_base_dir, local_branch) = setup().await;
     let mut root = local_branch.open_or_create_root().await.unwrap();
@@ -659,7 +659,7 @@ async fn create_tombstone_over_existing_entry() {
     assert_matches!(root.lookup(name), Ok(EntryRef::Tombstone(_)));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn create_tombstone_is_idempotent() {
     let (_base_dir, local_branch) = setup().await;
     let mut root = local_branch.open_or_create_root().await.unwrap();

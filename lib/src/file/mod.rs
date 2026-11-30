@@ -306,7 +306,7 @@ mod tests {
     use assert_matches::assert_matches;
     use tempfile::TempDir;
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn fork() {
         test_utils::init_log();
         let (_base_dir, [branch0, branch1]) = setup().await;
@@ -365,7 +365,7 @@ mod tests {
         assert_eq!(file.read_to_end().await.unwrap(), b"large");
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn multiple_consecutive_modifications_of_forked_file() {
         // This test makes sure that modifying a forked file properly updates the file metadata so
         // subsequent modifications work correctly.
@@ -398,7 +398,7 @@ mod tests {
     // TODO: currently concurrent writes are not allowed and this tests simply asserts that. When
     // concurrent writes are implemented, we should remove this test and replace it with a series
     // of tests for various write concurrency cases.
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn concurrent_writes() {
         let (_base_dir, [branch]) = setup().await;
 
@@ -420,7 +420,7 @@ mod tests {
         assert_matches!(file1.truncate(0), Err(Error::Locked));
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn copy_to_writer() {
         use tokio::{fs, io::AsyncReadExt};
 

@@ -1011,7 +1011,7 @@ mod tests {
         db::create_temp().await.unwrap()
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn store_plaintext() {
         let (_base_dir, pool) = setup().await;
         let mut tx = pool.begin_write().await.unwrap();
@@ -1023,7 +1023,7 @@ mod tests {
         assert_eq!(b"world", &v);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn store_cyphertext() {
         let (_base_dir, pool) = setup().await;
         let mut tx = pool.begin_write().await.unwrap();
@@ -1044,7 +1044,7 @@ mod tests {
 
     // Using a bad key should not decrypt properly, but also should not cause an error. This is to
     // let user claim plausible deniability in not knowing the real secret key/password.
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn bad_key_is_not_error() {
         let (_base_dir, pool) = setup().await;
         let mut tx = pool.begin_write().await.unwrap();
@@ -1064,7 +1064,7 @@ mod tests {
         assert_ne!(b"world", &v);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn store_restore() {
         let accesses = [
             Access::Blind {
