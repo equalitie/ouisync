@@ -249,7 +249,8 @@ impl ClientWriter {
         // its unchanged leaves are received again. No offer is created for such blocks (they are
         // not missing), so their new leaf nodes must be saved as present. Saving them as missing
         // would leave them missing forever: the snapshot never becomes complete, the sync progress
-        // never reaches 100% and older snapshots are retained as fallback.
+        // never reaches 100% and older snapshots are retained as fallback. Nodes saved as missing by
+        // earlier versions are repaired by the `migrations::blind::v1` data migration.
         let stored_block_ids = block::filter_existing(&mut self.db, &valid_block_ids).await?;
 
         // Non-orphaned nodes, with the block presence reflecting the local store.
@@ -298,17 +299,6 @@ impl ClientWriter {
 
         let affected_parent_hashes = leaf_node::save(&mut self.db, &valid_nodes).await?;
         self.summary_updates.extend(affected_parent_hashes);
-
-        // Repair leaf nodes that earlier versions saved as missing although their block is stored
-        // (see above). `set_present` only touches nodes not already marked present.
-        let stored_block_ids: Vec<_> = stored_block_ids.into_iter().collect();
-        for (block_id, updates) in leaf_node::set_present(&mut self.db, &stored_block_ids).await? {
-            for update in updates {
-                self.summary_updates.push(update.parent);
-                self.block_id_cache_updates
-                    .push((update.encoded_locator, block_id));
-            }
-        }
 
         let statuses = node_sets
             .iter()

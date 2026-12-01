@@ -6,7 +6,7 @@ mod common;
 use common::{dump, sync_watch};
 use futures_util::future;
 use ouisync::{
-    Access, AccessMode, AccessSecrets, DATA_VERSION, DIRECTORY_VERSION, Network, PeerAddr,
+    Access, AccessMode, AccessSecrets, DATA_WRITE_VERSION, DIRECTORY_VERSION, Network, PeerAddr,
     Repository, RepositoryParams, SCHEMA_VERSION,
 };
 use rand::{
@@ -56,7 +56,7 @@ async fn suite() {
 
     let current_dump_name = format!(
         "{}-{}-{}.{}",
-        *SCHEMA_VERSION, DATA_VERSION, DIRECTORY_VERSION, DB_DUMP_EXTENSION
+        *SCHEMA_VERSION, DATA_WRITE_VERSION, DIRECTORY_VERSION, DB_DUMP_EXTENSION
     );
     let current_dump_path = dump_dir.join(&current_dump_name);
 
