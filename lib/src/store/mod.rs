@@ -20,7 +20,7 @@ mod test_utils;
 mod tests;
 
 pub use error::Error;
-pub use migrations::DATA_VERSION;
+pub use migrations::{DATA_BLIND_VERSION, DATA_WRITE_VERSION};
 
 pub(crate) use {
     block_ids::BlockIdsPage,
@@ -88,12 +88,18 @@ impl Store {
     }
 
     /// Runs data migrations. Does nothing if already at the latest version.
-    pub async fn migrate_data(
+    pub async fn migrate_data_write(
         &self,
         this_writer_id: PublicKey,
         write_keys: &Keypair,
     ) -> Result<(), Error> {
-        migrations::run_data(self, this_writer_id, write_keys).await
+        migrations::write::run(self, this_writer_id, write_keys).await
+    }
+
+    /// Runs data migrations that don't require write access, so they are applied in every access
+    /// mode (blind, read and write). Does nothing if already at the latest version.
+    pub async fn migrate_data_blind(&self) -> Result<(), Error> {
+        migrations::blind::run(self).await
     }
 
     /// Check data integrity

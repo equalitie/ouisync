@@ -34,8 +34,10 @@ const READ_KEY_VALIDATOR: &[u8] = b"read_key_validator";
 const QUOTA: &[u8] = b"quota";
 const BLOCK_EXPIRATION: &[u8] = b"block_expiration";
 
-// Support for data migrations.
-const DATA_VERSION: &[u8] = b"data_version";
+// Support for data migrations that require write access.
+const DATA_WRITE_VERSION: &[u8] = b"data_version";
+// Support for data migrations that don't require read or write access.
+const DATA_BLIND_VERSION: &[u8] = b"data_blind_version";
 
 // We used to have only the ACCESS_KEY which would be either the read key or the write key or a
 // dummy (random) array of bytes with the length of the writer key. But that wasn't satisfactory
@@ -735,17 +737,32 @@ pub(crate) mod block_expiration {
 }
 
 // -------------------------------------------------------------------
-// Data version
+// Data version for the data migrations that require write access
 // -------------------------------------------------------------------
-pub(crate) mod data_version {
+pub(crate) mod data_write_version {
     use super::*;
 
     pub(crate) async fn get(conn: &mut db::Connection) -> Result<u64, StoreError> {
-        Ok(get_public(conn, DATA_VERSION).await?.unwrap_or(0))
+        Ok(get_public(conn, DATA_WRITE_VERSION).await?.unwrap_or(0))
     }
 
     pub(crate) async fn set(tx: &mut db::WriteTransaction, value: u64) -> Result<(), StoreError> {
-        set_public(tx, DATA_VERSION, value).await
+        set_public(tx, DATA_WRITE_VERSION, value).await
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Data version for the data migrations that don't require read or write access
+// -----------------------------------------------------------------------------
+pub(crate) mod data_blind_version {
+    use super::*;
+
+    pub(crate) async fn get(conn: &mut db::Connection) -> Result<u64, StoreError> {
+        Ok(get_public(conn, DATA_BLIND_VERSION).await?.unwrap_or(0))
+    }
+
+    pub(crate) async fn set(tx: &mut db::WriteTransaction, value: u64) -> Result<(), StoreError> {
+        set_public(tx, DATA_BLIND_VERSION, value).await
     }
 }
 

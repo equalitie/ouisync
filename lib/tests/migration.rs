@@ -6,8 +6,8 @@ mod common;
 use common::{dump, sync_watch};
 use futures_util::future;
 use ouisync::{
-    Access, AccessMode, AccessSecrets, DATA_VERSION, DIRECTORY_VERSION, Network, PeerAddr,
-    Repository, RepositoryParams, SCHEMA_VERSION,
+    Access, AccessMode, AccessSecrets, DATA_BLIND_VERSION, DATA_WRITE_VERSION, DIRECTORY_VERSION,
+    Network, PeerAddr, Repository, RepositoryParams, SCHEMA_VERSION,
 };
 use rand::{
     RngExt, SeedableRng,
@@ -55,8 +55,12 @@ async fn suite() {
     let work_dir = TempDir::new().unwrap();
 
     let current_dump_name = format!(
-        "{}-{}-{}.{}",
-        *SCHEMA_VERSION, DATA_VERSION, DIRECTORY_VERSION, DB_DUMP_EXTENSION
+        "{}-{}-{}-{}.{}",
+        *SCHEMA_VERSION,
+        DATA_WRITE_VERSION,
+        DATA_BLIND_VERSION,
+        DIRECTORY_VERSION,
+        DB_DUMP_EXTENSION
     );
     let current_dump_path = dump_dir.join(&current_dump_name);
 
@@ -94,15 +98,22 @@ async fn suite() {
 /// Runs all tests on the given db dump.
 #[instrument(target = "ouisync-test", skip(work_dir))]
 async fn group(work_dir: &Path, input_dump: &Path) {
-    let (schema_version, data_version, directory_version) = parse_versions(input_dump);
+    let (schema_version, data_write_version, data_blind_version, directory_version) =
+        parse_versions(input_dump);
 
-    info!(schema_version, data_version, directory_version, "start");
+    info!(
+        schema_version,
+        data_write_version, data_blind_version, directory_version, "start"
+    );
 
     test_load_writer(work_dir, input_dump).await;
     test_load_reader(work_dir, input_dump).await;
     test_sync(work_dir, input_dump).await;
 
-    info!(schema_version, data_version, directory_version, "done");
+    info!(
+        schema_version,
+        data_write_version, data_blind_version, directory_version, "done"
+    );
 }
 
 #[instrument(target = "ouisync-test", skip_all)]
@@ -250,7 +261,9 @@ async fn load_db_dump(db_path: &Path, dump_path: &Path) {
     fs::copy(dump_path, db_path).await.unwrap();
 }
 
-fn parse_versions(dump_path: &Path) -> (u32, u32, u32) {
+/// Parses the versions from the dump file name which has the format
+/// `{schema}-{data_write}-{data_blind}-{directory}.db.dump`.
+fn parse_versions(dump_path: &Path) -> (u32, u32, u32, u32) {
     let mut parts = dump_path
         .file_name()
         .unwrap()
@@ -263,6 +276,7 @@ fn parse_versions(dump_path: &Path) -> (u32, u32, u32) {
         .fuse();
 
     (
+        parts.next().unwrap_or(0),
         parts.next().unwrap_or(0),
         parts.next().unwrap_or(0),
         parts.next().unwrap_or(0),

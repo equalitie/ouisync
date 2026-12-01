@@ -1,12 +1,7 @@
-use super::{Store, WriteTransaction, error::Error};
-use crate::{
-    crypto::sign::{Keypair, PublicKey},
-    repository::data_version,
-};
+use super::{DATA_WRITE_VERSION, Error, Store, Track, WriteTransaction, begin};
+use crate::crypto::sign::{Keypair, PublicKey};
 
-pub const DATA_VERSION: u64 = 1;
-
-pub(super) async fn run_data(
+pub(in super::super) async fn run(
     store: &Store,
     this_writer_id: PublicKey,
     write_keys: &Keypair,
@@ -15,39 +10,18 @@ pub(super) async fn run_data(
 
     // Ensure we are at the latest version.
     assert_eq!(
-        data_version::get(store.acquire_read().await?.db()).await?,
-        DATA_VERSION
+        Track::Write.get(store.acquire_read().await?.db()).await?,
+        DATA_WRITE_VERSION
     );
 
     Ok(())
-}
-
-async fn begin(store: &Store, dst_version: u64) -> Result<Option<WriteTransaction>, Error> {
-    let mut tx = store.begin_write().await?;
-
-    let src_version = data_version::get(tx.db()).await?;
-    if src_version >= dst_version {
-        return Ok(None);
-    }
-
-    assert_eq!(
-        dst_version,
-        src_version + 1,
-        "migrations must be applied in order"
-    );
-
-    // Bumping the data version before running the migration. This is OK because if the migration
-    // fails, it gets rolled back.
-    data_version::set(tx.db(), dst_version).await?;
-
-    Ok(Some(tx))
 }
 
 /// Recompute block ids so the new ids are computed from both the ciphertext and the nonce (as
 /// opposed from only the ciphertext), to protect against nonce tampering.
 mod v1 {
     use super::{
-        super::{Changeset, Reader, root_node},
+        super::super::{Changeset, Reader, root_node},
         *,
     };
     use crate::{
@@ -62,7 +36,7 @@ mod v1 {
         this_writer_id: PublicKey,
         write_keys: &Keypair,
     ) -> Result<(), Error> {
-        let Some(mut tx) = begin(store, 1).await? else {
+        let Some(mut tx) = begin(store, Track::Write, 1).await? else {
             return Ok(());
         };
 

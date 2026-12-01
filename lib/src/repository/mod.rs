@@ -12,7 +12,7 @@ mod tests;
 pub use self::{credentials::Credentials, metadata::Metadata, params::RepositoryParams};
 
 pub(crate) use self::{
-    metadata::{data_version, quota},
+    metadata::{data_blind_version, data_write_version, quota},
     vault::Vault,
 };
 
@@ -174,9 +174,11 @@ impl Repository {
             self.shared
                 .vault
                 .store()
-                .migrate_data(credentials.writer_id, keys)
+                .migrate_data_write(credentials.writer_id, keys)
                 .await?;
         }
+
+        self.shared.vault.store().migrate_data_blind().await?;
 
         {
             let mut conn = self.shared.vault.store().db().acquire().await?;
@@ -411,7 +413,7 @@ impl Repository {
             self.shared
                 .vault
                 .store()
-                .migrate_data(writer_id, write_keys)
+                .migrate_data_write(writer_id, write_keys)
                 .await?;
         }
 
@@ -455,7 +457,7 @@ impl Repository {
             self.shared
                 .vault
                 .store()
-                .migrate_data(credentials.writer_id, &write_secrets.write_keys)
+                .migrate_data_write(credentials.writer_id, &write_secrets.write_keys)
                 .await?;
         }
 

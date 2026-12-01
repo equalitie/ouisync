@@ -61,7 +61,7 @@ pub use self::{
     repository::{
         Credentials, Metadata, Repository, RepositoryHandle, RepositoryParams, database_files,
     },
-    store::{DATA_VERSION, Error as StoreError},
+    store::{DATA_BLIND_VERSION, DATA_WRITE_VERSION, Error as StoreError},
     version_vector::VersionVector,
 };
 pub use btdht::{INFO_HASH_LEN, InfoHash};
