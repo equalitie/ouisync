@@ -915,13 +915,18 @@ async fn version_vector_recreate_deleted_file() {
 
     repo.remove_entry("test.txt").await.unwrap();
 
+    // Removing the file makes its block unreachable. Wait for the worker to remove it, which
+    // creates a new snapshot. Otherwise the number of snapshots before re-creating the file would
+    // depend on whether the worker ran in the meantime.
+    wait_for(&repo, async || repo.count_blocks().await.unwrap() <= 1).await;
+
     let file = repo.create_file("test.txt").await.unwrap();
 
-    // 1 for the root directory, 1 for creating the file, 1 for removing the file and 1 for
-    // re-creating the file.
+    // 1 for the root directory, 1 for creating the file, 1 for removing the file, 1 for removing
+    // its unreachable block and 1 for re-creating the file.
     assert_eq!(
         file.version_vector().await.unwrap(),
-        VersionVector::single(local_id, 4)
+        VersionVector::single(local_id, 5)
     );
 }
 
