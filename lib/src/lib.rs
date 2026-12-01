@@ -59,7 +59,8 @@ pub use self::{
     progress::Progress,
     protocol::{BLOCK_SIZE, RepositoryId, StorageSize},
     repository::{
-        Credentials, Metadata, Repository, RepositoryHandle, RepositoryParams, database_files,
+        Credentials, JointSnapshot, Metadata, Repository, RepositoryHandle, RepositoryParams,
+        database_files,
     },
     store::{DATA_BLIND_VERSION, DATA_WRITE_VERSION, Error as StoreError},
     version_vector::VersionVector,

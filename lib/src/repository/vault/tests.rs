@@ -597,7 +597,7 @@ async fn receive_snapshot(
         .acquire_read()
         .await
         .unwrap()
-        .load_latest_approved_root_node(&writer_id, RootNodeFilter::Any)
+        .load_latest_approved_root_node_unpinned(&writer_id, RootNodeFilter::Any)
         .await
     {
         Ok(node) => node.proof.into_version_vector(),
@@ -626,7 +626,10 @@ async fn check_all_blocks_exist(
     snapshot: &Snapshot,
 ) {
     for node in snapshot.leaf_sets().flat_map(|(_, nodes)| nodes) {
-        let (block_id, _) = tx.find_block(branch_id, &node.locator).await.unwrap();
+        let (block_id, _) = tx
+            .find_block_unpinned(branch_id, &node.locator)
+            .await
+            .unwrap();
         assert!(tx.block_exists(&block_id).await.unwrap());
     }
 }
@@ -649,7 +652,7 @@ async fn prune_snapshots(vault: &Vault, writer_id: &PublicKey) {
         .acquire_read()
         .await
         .unwrap()
-        .load_latest_approved_root_node(writer_id, RootNodeFilter::Any)
+        .load_latest_approved_root_node_unpinned(writer_id, RootNodeFilter::Any)
         .await
         .unwrap();
     vault

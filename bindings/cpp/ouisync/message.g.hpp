@@ -146,6 +146,10 @@ struct Request {
         const ouisync::RepositoryHandle& repo;
     };
 
+    struct RepositoryGetJointSnapshot {
+        const ouisync::RepositoryHandle& repo;
+    };
+
     struct RepositoryGetMetadata {
         const ouisync::RepositoryHandle& repo;
         const std::string& key;
@@ -210,11 +214,13 @@ struct Request {
     struct RepositoryOpenFile {
         const ouisync::RepositoryHandle& repo;
         const std::string& path;
+        const std::optional<ouisync::JointSnapshot>& joint_snapshot;
     };
 
     struct RepositoryReadDirectory {
         const ouisync::RepositoryHandle& repo;
         const std::string& path;
+        const std::optional<ouisync::JointSnapshot>& joint_snapshot;
     };
 
     struct RepositoryRemoveDirectory {
@@ -575,6 +581,7 @@ struct Request {
         RepositoryGetEntryType,
         RepositoryGetExpiration,
         RepositoryGetInfoHash,
+        RepositoryGetJointSnapshot,
         RepositoryGetMetadata,
         RepositoryGetMountPoint,
         RepositoryGetPath,
@@ -926,6 +933,14 @@ inline bool operator != (const Request::RepositoryGetInfoHash& lhs, const Reques
     return !(lhs == rhs);
 }
 
+inline bool operator == (const Request::RepositoryGetJointSnapshot& lhs, const Request::RepositoryGetJointSnapshot& rhs) {
+    return lhs.repo == rhs.repo;
+}
+
+inline bool operator != (const Request::RepositoryGetJointSnapshot& lhs, const Request::RepositoryGetJointSnapshot& rhs) {
+    return !(lhs == rhs);
+}
+
 inline bool operator == (const Request::RepositoryGetMetadata& lhs, const Request::RepositoryGetMetadata& rhs) {
     return lhs.repo == rhs.repo && lhs.key == rhs.key;
 }
@@ -1039,7 +1054,7 @@ inline bool operator != (const Request::RepositoryMoveEntry& lhs, const Request:
 }
 
 inline bool operator == (const Request::RepositoryOpenFile& lhs, const Request::RepositoryOpenFile& rhs) {
-    return lhs.repo == rhs.repo && lhs.path == rhs.path;
+    return lhs.repo == rhs.repo && lhs.path == rhs.path && lhs.joint_snapshot == rhs.joint_snapshot;
 }
 
 inline bool operator != (const Request::RepositoryOpenFile& lhs, const Request::RepositoryOpenFile& rhs) {
@@ -1047,7 +1062,7 @@ inline bool operator != (const Request::RepositoryOpenFile& lhs, const Request::
 }
 
 inline bool operator == (const Request::RepositoryReadDirectory& lhs, const Request::RepositoryReadDirectory& rhs) {
-    return lhs.repo == rhs.repo && lhs.path == rhs.path;
+    return lhs.repo == rhs.repo && lhs.path == rhs.path && lhs.joint_snapshot == rhs.joint_snapshot;
 }
 
 inline bool operator != (const Request::RepositoryReadDirectory& lhs, const Request::RepositoryReadDirectory& rhs) {
@@ -1786,6 +1801,11 @@ struct Response {
         ouisync::FileHandle value;
     };
 
+    struct JointSnapshot {
+        using type = ouisync::JointSnapshot;
+        ouisync::JointSnapshot value;
+    };
+
     struct NatBehavior {
         using type = ouisync::NatBehavior;
         ouisync::NatBehavior value;
@@ -1928,6 +1948,7 @@ struct Response {
         Duration,
         EntryType,
         File,
+        JointSnapshot,
         NatBehavior,
         NetworkEvent,
         NetworkSocket,
@@ -2045,6 +2066,14 @@ inline bool operator == (const Response::File& lhs, const Response::File& rhs) {
 }
 
 inline bool operator != (const Response::File& lhs, const Response::File& rhs) {
+    return !(lhs == rhs);
+}
+
+inline bool operator == (const Response::JointSnapshot& lhs, const Response::JointSnapshot& rhs) {
+    return lhs.value == rhs.value;
+}
+
+inline bool operator != (const Response::JointSnapshot& lhs, const Response::JointSnapshot& rhs) {
     return !(lhs == rhs);
 }
 

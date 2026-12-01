@@ -45,6 +45,8 @@ pub enum Error {
     StorageVersionMismatch,
     #[error("file or directory is locked")]
     Locked,
+    #[error("snapshot not found")]
+    SnapshotNotFound,
 }
 
 impl Error {

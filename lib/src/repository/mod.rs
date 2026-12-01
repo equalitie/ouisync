@@ -1,6 +1,7 @@
 pub(crate) mod monitor;
 
 mod credentials;
+mod joint_snapshot;
 mod metadata;
 mod params;
 mod vault;
@@ -9,7 +10,10 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
-pub use self::{credentials::Credentials, metadata::Metadata, params::RepositoryParams};
+pub use self::{
+    credentials::Credentials, joint_snapshot::JointSnapshot, metadata::Metadata,
+    params::RepositoryParams,
+};
 
 pub(crate) use self::{
     metadata::{data_blind_version, data_write_version, quota},
@@ -31,7 +35,7 @@ use crate::{
     joint_directory::{JointDirectory, JointEntryRef, MissingVersionStrategy},
     path,
     progress::Progress,
-    protocol::{BLOCK_SIZE, RootNodeFilter, StorageSize},
+    protocol::{BLOCK_SIZE, RootNode, RootNodeFilter, StorageSize},
     store,
     sync::stream::Throttle,
     version_vector::VersionVector,
@@ -625,6 +629,67 @@ impl Repository {
             .await
     }
 
+    /// Returns the current joint snapshot: the latest approved snapshot of each branch.
+    pub async fn joint_snapshot(&self) -> Result<JointSnapshot> {
+        let root_nodes: Vec<_> = self
+            .shared
+            .vault
+            .store()
+            .acquire_read()
+            .await?
+            .load_latest_approved_root_nodes()
+            .try_collect()
+            .await?;
+
+        Ok(JointSnapshot::new(&root_nodes))
+    }
+
+    /// Loads the root nodes of the snapshots identified by the given joint snapshot. Fails with
+    /// [Error::SnapshotNotFound] if any of them no longer exists (e.g. because it has been replaced
+    /// by a newer one and removed) and with [Error::InvalidArgument] if the token is malformed.
+    async fn load_joint_snapshot(&self, snapshot: &JointSnapshot) -> Result<Vec<RootNode>> {
+        let mut reader = self.shared.vault.store().acquire_read().await?;
+        let mut root_nodes = Vec::new();
+
+        for (writer_id, hash) in snapshot.entries()? {
+            let root_node = reader
+                .load_approved_root_node_by_hash(&writer_id, &hash)
+                .await?
+                .ok_or(Error::SnapshotNotFound)?;
+            root_nodes.push(root_node);
+        }
+
+        Ok(root_nodes)
+    }
+
+    /// Opens the directory at the given path as it is in the given joint snapshot. The returned
+    /// directory and everything opened through it is read-only and reads only from that joint
+    /// snapshot.
+    pub async fn open_directory_at<P: AsRef<Utf8Path>>(
+        &self,
+        path: P,
+        snapshot: &JointSnapshot,
+    ) -> Result<JointDirectory> {
+        self.root_at(snapshot).await?.cd(path).await
+    }
+
+    /// Opens the file at the given path as it is in the given joint snapshot. The returned file is
+    /// read-only and reads only from that joint snapshot.
+    pub async fn open_file_at<P: AsRef<Utf8Path>>(
+        &self,
+        path: P,
+        snapshot: &JointSnapshot,
+    ) -> Result<File> {
+        let (parent, name) = path::decompose(path.as_ref()).ok_or(Error::EntryIsDirectory)?;
+
+        self.open_directory_at(parent, snapshot)
+            .await?
+            .lookup_unique(name)?
+            .file()?
+            .open()
+            .await
+    }
+
     /// Open a specific version of the file at the given path.
     pub async fn open_file_version<P: AsRef<Utf8Path>>(
         &self,
@@ -754,7 +819,7 @@ impl Repository {
             .store()
             .acquire_read()
             .await?
-            .load_latest_approved_root_node(writer_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(writer_id, RootNodeFilter::Any)
             .await?
             .proof
             .into_version_vector())
@@ -791,6 +856,26 @@ impl Repository {
     // TODO: Return more detailed info about any integrity violation.
     pub async fn check_integrity(&self) -> Result<bool> {
         Ok(self.shared.vault.store().check_integrity().await?)
+    }
+
+    // Opens the root directory as it is in the given joint snapshot.
+    async fn root_at(&self, snapshot: &JointSnapshot) -> Result<JointDirectory> {
+        let mut dirs = Vec::new();
+
+        for root_node in self.load_joint_snapshot(snapshot).await? {
+            let branch = self
+                .shared
+                .get_branch(root_node.proof.writer_id)?
+                .pinned(root_node);
+            // Unlike in `root`, a root that can't be opened is an error, not skipped.
+            let dir = branch
+                .open_root(DirectoryLocking::Enabled, DirectoryFallback::Disabled)
+                .await?;
+            dirs.push(dir);
+        }
+
+        // No local branch, so the joint directory is read-only.
+        Ok(JointDirectory::new(None, dirs))
     }
 
     // Opens the root directory across all branches as JointDirectory.

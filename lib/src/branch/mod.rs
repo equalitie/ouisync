@@ -1,6 +1,7 @@
 use crate::{
     access_control::AccessKeys,
     blob::lock::{BranchLocker, Locker},
+    crypto::Hash,
     crypto::sign::PublicKey,
     debug::DebugPrinter,
     directory::{Directory, DirectoryFallback, DirectoryLocking, EntryRef},
@@ -8,11 +9,12 @@ use crate::{
     event::{EventScope, EventSender, Payload},
     file::File,
     path,
-    protocol::{BlockId, Locator, Proof, RootNode, RootNodeFilter},
-    store::{self, Store},
+    protocol::{BlockId, Locator, Proof, RootNode, RootNodeFilter, SingleBlockPresence},
+    store::{self, ReadTransaction, Reader, Store},
     version_vector::VersionVector,
 };
 use camino::{Utf8Component, Utf8Path};
+use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct Branch {
@@ -21,6 +23,9 @@ pub struct Branch {
     keys: AccessKeys,
     shared: BranchShared,
     event_tx: EventSender,
+    /// Snapshot this branch is pinned to, if any. A pinned branch reads only from that snapshot
+    /// and is read-only.
+    pinned: Option<Arc<RootNode>>,
 }
 
 impl Branch {
@@ -37,6 +42,49 @@ impl Branch {
             keys,
             shared,
             event_tx,
+            pinned: None,
+        }
+    }
+
+    /// Returns a read-only copy of this branch which reads only from the given snapshot of it,
+    /// instead of from the latest one.
+    pub(crate) fn pinned(&self, root_node: RootNode) -> Self {
+        assert_eq!(root_node.proof.writer_id, self.id);
+
+        Self {
+            keys: self.keys.clone().read_only(),
+            pinned: Some(Arc::new(root_node)),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn is_pinned(&self) -> bool {
+        self.pinned.is_some()
+    }
+
+    /// Returns the root node of the snapshot to read the content of this branch from: the pinned
+    /// one if this branch is pinned, otherwise the latest approved one.
+    pub(crate) async fn root_node(&self, reader: &mut Reader) -> Result<RootNode, store::Error> {
+        match &self.pinned {
+            Some(root_node) => Ok(root_node.as_ref().clone()),
+            None => {
+                reader
+                    .load_latest_approved_root_node_unpinned(&self.id, RootNodeFilter::Any)
+                    .await
+            }
+        }
+    }
+
+    /// Finds the block id corresponding to the given locator in the snapshot returned by
+    /// [Self::root_node].
+    pub(crate) async fn find_block(
+        &self,
+        tx: &mut ReadTransaction,
+        encoded_locator: &Hash,
+    ) -> Result<(BlockId, SingleBlockPresence), store::Error> {
+        match &self.pinned {
+            Some(root_node) => tx.find_block_at(root_node, encoded_locator).await,
+            None => tx.find_block_unpinned(&self.id, encoded_locator).await,
         }
     }
 
@@ -66,16 +114,8 @@ impl Branch {
     }
 
     pub(crate) async fn proof(&self) -> Result<Proof> {
-        Ok(self.root_node().await?.proof)
-    }
-
-    async fn root_node(&self) -> Result<RootNode> {
-        Ok(self
-            .store
-            .acquire_read()
-            .await?
-            .load_latest_approved_root_node(self.id(), RootNodeFilter::Any)
-            .await?)
+        let mut reader = self.store.acquire_read().await?;
+        Ok(self.root_node(&mut reader).await?.proof)
     }
 
     pub(crate) fn keys(&self) -> &AccessKeys {
@@ -139,11 +179,9 @@ impl Branch {
     }
 
     pub(crate) async fn root_block_id(&self) -> Result<BlockId> {
+        let mut tx = self.store.begin_read().await?;
         let (block_id, _) = self
-            .store
-            .begin_read()
-            .await?
-            .find_block(self.id(), &Locator::ROOT.encode(self.keys().read()))
+            .find_block(&mut tx, &Locator::ROOT.encode(self.keys().read()))
             .await?;
 
         Ok(block_id)
@@ -181,7 +219,7 @@ impl Branch {
         let mut tx = self.store().begin_write().await?;
 
         match tx
-            .load_latest_approved_root_node(self.id(), RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(self.id(), RootNodeFilter::Any)
             .await
         {
             Ok(node) => {

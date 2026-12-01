@@ -3,8 +3,8 @@ use crate::{
     stream::NetworkStreamHandle,
 };
 use ouisync::{
-    AccessChange, AccessMode, LocalSecret, PeerAddr, SetLocalSecret, ShareToken, StorageSize,
-    TopicId,
+    AccessChange, AccessMode, JointSnapshot, LocalSecret, PeerAddr, SetLocalSecret, ShareToken,
+    StorageSize, TopicId,
     crypto::{Password, PasswordSalt},
 };
 use ouisync_macros::api;

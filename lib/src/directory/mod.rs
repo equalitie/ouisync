@@ -24,7 +24,7 @@ use crate::{
     debug::DebugPrinter,
     error::{Error, Result},
     file::File,
-    protocol::{Locator, RootNode, RootNodeFilter},
+    protocol::{Locator, RootNode},
     store::{self, Changeset, ReadTransaction, WriteTransaction},
     version_vector::VersionVector,
 };
@@ -456,8 +456,9 @@ impl Directory {
 
             Ok((Some((parent_dir, entry_name)), current_vv))
         } else {
-            let current_vv = tx
-                .load_latest_approved_root_node(self.branch().id(), RootNodeFilter::Any)
+            let current_vv = self
+                .branch()
+                .root_node(&mut tx)
                 .await?
                 .proof
                 .into_version_vector();
@@ -1043,9 +1044,14 @@ async fn load(
     blob_id: BlobId,
     fallback: DirectoryFallback,
 ) -> Result<(Blob, Content)> {
-    let mut root_node = tx
-        .load_latest_approved_root_node(branch.id(), RootNodeFilter::Any)
-        .await?;
+    let mut root_node = branch.root_node(tx).await?;
+
+    // A pinned branch reads only from its snapshot, so there is nothing to fall back to.
+    let fallback = if branch.is_pinned() {
+        DirectoryFallback::Disabled
+    } else {
+        fallback
+    };
 
     loop {
         let error = match load_at(tx, &root_node, branch.clone(), blob_id).await {

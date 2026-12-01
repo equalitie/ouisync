@@ -1631,7 +1631,7 @@ async fn remove_branches(store: &Store, ids: &[PublicKey]) -> Result<()> {
 
     for id in ids {
         match tx
-            .load_latest_approved_root_node(id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(id, RootNodeFilter::Any)
             .await
         {
             Ok(node) => tx.remove_branch(&node).await?,

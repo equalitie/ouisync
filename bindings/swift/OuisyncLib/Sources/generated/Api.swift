@@ -352,6 +352,23 @@ public struct Progress {
     }
 }
 
+/// Identifies a set of snapshots, one per branch, to read a repository from. Reading at a joint
+/// snapshot (see [Repository::open_directory_at](crate::Repository::open_directory_at)) gives a
+/// consistent view of the repository even when it's changing in the meantime, and never falls
+/// back to older snapshots when some blocks are missing: such reads fail instead.
+///
+/// It's an opaque token. Equal tokens identify the same snapshots.
+public struct JointSnapshot {
+    public let value: Data
+
+    internal func encodeToMsgPack() -> MessagePackValue { .binary(value) }
+    internal static func decodeFromMsgPack(_ v: MessagePackValue) -> Self? {
+        guard case .binary(let bytes_decoded) = v else { return nil }
+        let decoded = Data(bytes_decoded)
+        return Self(value: decoded)
+    }
+}
+
 /// Identified of a network stream topic.
 ///
 /// When two connected peers open a stream with the same topic id, they can communicate over it with
@@ -418,6 +435,8 @@ public enum ErrorCode: UInt16 {
     case directoryNotEmpty = 2052
     /// File or directory is busy
     case resourceBusy = 2053
+    /// Snapshot no longer exists (e.g., because it has been replaced by a newer one)
+    case snapshotNotFound = 2054
     /// Failed to initialize runtime
     case runtimeInitializeError = 4097
     /// Failed to read from or write into the config file
@@ -587,6 +606,13 @@ public class OuisyncError: Error {
         }
     }
 
+    /// Snapshot no longer exists (e.g., because it has been replaced by a newer one)
+    public class SnapshotNotFound: OuisyncError {
+        public init(_ message: String? = nil, sources: [String] = []) {
+            super.init(.snapshotNotFound, message, sources: sources)
+        }
+    }
+
     /// Failed to initialize runtime
     public class RuntimeInitializeError: OuisyncError {
         public init(_ message: String? = nil, sources: [String] = []) {
@@ -684,6 +710,7 @@ public class OuisyncError: Error {
         case .notDirectory: return NotDirectory(message, sources: sources)
         case .directoryNotEmpty: return DirectoryNotEmpty(message, sources: sources)
         case .resourceBusy: return ResourceBusy(message, sources: sources)
+        case .snapshotNotFound: return SnapshotNotFound(message, sources: sources)
         case .runtimeInitializeError: return RuntimeInitializeError(message, sources: sources)
         case .configError: return ConfigError(message, sources: sources)
         case .tlsCertificatesNotFound: return TlsCertificatesNotFound(message, sources: sources)
@@ -785,15 +812,18 @@ public struct NetworkDefaults {
 public struct DirectoryEntry {
     public let name: String
     public let entryType: EntryType
+    public let versionHash: Data
 
     internal func encodeToMsgPack() -> MessagePackValue {
-        .array([.string(name), entryType.encodeToMsgPack()])
+        .array([.string(name), entryType.encodeToMsgPack(), .binary(versionHash)])
     }
     internal static func decodeFromMsgPack(_ v: MessagePackValue) -> Self? {
-        guard case .array(let arr) = v, arr.count == 2 else { return nil }
+        guard case .array(let arr) = v, arr.count == 3 else { return nil }
         guard let name = { if case .string(let s) = arr[0] { return s }; return nil }() else { return nil }
         guard let entryType = EntryType.decodeFromMsgPack(arr[1]) else { return nil }
-        return Self(name: name, entryType: entryType)
+        guard case .binary(let bytes_versionHash) = arr[2] else { return nil }
+        let versionHash = Data(bytes_versionHash)
+        return Self(name: name, entryType: entryType, versionHash: versionHash)
     }
 }
 
@@ -903,6 +933,7 @@ internal enum Request {
     case repositoryGetEntryType(_ repo: RepositoryHandle, _ path: String)
     case repositoryGetExpiration(_ repo: RepositoryHandle)
     case repositoryGetInfoHash(_ repo: RepositoryHandle)
+    case repositoryGetJointSnapshot(_ repo: RepositoryHandle)
     case repositoryGetMetadata(_ repo: RepositoryHandle, _ key: String)
     case repositoryGetMountPoint(_ repo: RepositoryHandle)
     case repositoryGetPath(_ repo: RepositoryHandle)
@@ -917,8 +948,8 @@ internal enum Request {
     case repositoryMount(_ repo: RepositoryHandle)
     case repositoryMove(_ repo: RepositoryHandle, _ dst: String)
     case repositoryMoveEntry(_ repo: RepositoryHandle, _ src: String, _ dst: String)
-    case repositoryOpenFile(_ repo: RepositoryHandle, _ path: String)
-    case repositoryReadDirectory(_ repo: RepositoryHandle, _ path: String)
+    case repositoryOpenFile(_ repo: RepositoryHandle, _ path: String, _ jointSnapshot: JointSnapshot?)
+    case repositoryReadDirectory(_ repo: RepositoryHandle, _ path: String, _ jointSnapshot: JointSnapshot?)
     case repositoryRemoveDirectory(_ repo: RepositoryHandle, _ path: String, _ recursive: Bool)
     case repositoryRemoveFile(_ repo: RepositoryHandle, _ path: String)
     case repositoryResetAccess(_ repo: RepositoryHandle, _ token: ShareToken)
@@ -1032,6 +1063,7 @@ internal enum Request {
         case .repositoryGetEntryType(let repo, let path): return .map([.string("RepositoryGetEntryType"): .array([repo.encodeToMsgPack(), .string(path)])])
         case .repositoryGetExpiration(let repo): return .map([.string("RepositoryGetExpiration"): .array([repo.encodeToMsgPack()])])
         case .repositoryGetInfoHash(let repo): return .map([.string("RepositoryGetInfoHash"): .array([repo.encodeToMsgPack()])])
+        case .repositoryGetJointSnapshot(let repo): return .map([.string("RepositoryGetJointSnapshot"): .array([repo.encodeToMsgPack()])])
         case .repositoryGetMetadata(let repo, let key): return .map([.string("RepositoryGetMetadata"): .array([repo.encodeToMsgPack(), .string(key)])])
         case .repositoryGetMountPoint(let repo): return .map([.string("RepositoryGetMountPoint"): .array([repo.encodeToMsgPack()])])
         case .repositoryGetPath(let repo): return .map([.string("RepositoryGetPath"): .array([repo.encodeToMsgPack()])])
@@ -1046,8 +1078,8 @@ internal enum Request {
         case .repositoryMount(let repo): return .map([.string("RepositoryMount"): .array([repo.encodeToMsgPack()])])
         case .repositoryMove(let repo, let dst): return .map([.string("RepositoryMove"): .array([repo.encodeToMsgPack(), .string(dst)])])
         case .repositoryMoveEntry(let repo, let src, let dst): return .map([.string("RepositoryMoveEntry"): .array([repo.encodeToMsgPack(), .string(src), .string(dst)])])
-        case .repositoryOpenFile(let repo, let path): return .map([.string("RepositoryOpenFile"): .array([repo.encodeToMsgPack(), .string(path)])])
-        case .repositoryReadDirectory(let repo, let path): return .map([.string("RepositoryReadDirectory"): .array([repo.encodeToMsgPack(), .string(path)])])
+        case .repositoryOpenFile(let repo, let path, let jointSnapshot): return .map([.string("RepositoryOpenFile"): .array([repo.encodeToMsgPack(), .string(path), { if let x = jointSnapshot { return x.encodeToMsgPack() } else { return .nil } }()])])
+        case .repositoryReadDirectory(let repo, let path, let jointSnapshot): return .map([.string("RepositoryReadDirectory"): .array([repo.encodeToMsgPack(), .string(path), { if let x = jointSnapshot { return x.encodeToMsgPack() } else { return .nil } }()])])
         case .repositoryRemoveDirectory(let repo, let path, let recursive): return .map([.string("RepositoryRemoveDirectory"): .array([repo.encodeToMsgPack(), .string(path), .bool(recursive)])])
         case .repositoryRemoveFile(let repo, let path): return .map([.string("RepositoryRemoveFile"): .array([repo.encodeToMsgPack(), .string(path)])])
         case .repositoryResetAccess(let repo, let token): return .map([.string("RepositoryResetAccess"): .array([repo.encodeToMsgPack(), token.encodeToMsgPack()])])
@@ -1143,6 +1175,7 @@ internal enum Response {
     case duration(_ value: TimeInterval)
     case entryType(_ value: EntryType)
     case file(_ value: OuisyncFileHandle)
+    case jointSnapshot(_ value: JointSnapshot)
     case natBehavior(_ value: NatBehavior)
     case networkEvent(_ value: NetworkEvent)
     case networkSocket(_ value: NetworkSocketHandle)
@@ -1181,6 +1214,7 @@ internal enum Response {
         case .duration(let value): return .map([.string("Duration"): .int(Int64(value * 1000))])
         case .entryType(let value): return .map([.string("EntryType"): value.encodeToMsgPack()])
         case .file(let value): return .map([.string("File"): value.encodeToMsgPack()])
+        case .jointSnapshot(let value): return .map([.string("JointSnapshot"): value.encodeToMsgPack()])
         case .natBehavior(let value): return .map([.string("NatBehavior"): value.encodeToMsgPack()])
         case .networkEvent(let value): return .map([.string("NetworkEvent"): value.encodeToMsgPack()])
         case .networkSocket(let value): return .map([.string("NetworkSocket"): value.encodeToMsgPack()])
@@ -1252,6 +1286,9 @@ internal enum Response {
             case "File":
                 guard let decoded = OuisyncFileHandle.decodeFromMsgPack(entry.value) else { return nil }
                 return .file(decoded)
+            case "JointSnapshot":
+                guard let decoded = JointSnapshot.decodeFromMsgPack(entry.value) else { return nil }
+                return .jointSnapshot(decoded)
             case "NatBehavior":
                 guard let decoded = NatBehavior.decodeFromMsgPack(entry.value) else { return nil }
                 return .natBehavior(decoded)
@@ -2519,6 +2556,26 @@ public class Repository {
         }
     }
 
+    /// Returns the current joint snapshot of the repository: an opaque token identifying the latest
+    /// snapshot of each branch. Pass it to [Self::repository_read_directory] and
+    /// [Self::repository_open_file] to read from exactly those snapshots.
+    ///
+    /// Equal tokens mean the content of the repository (its directories and files) hasn't changed,
+    /// but not that nothing has changed: blocks of those snapshots can keep arriving without
+    /// creating new snapshots. So a read at a token that failed because some data hadn't been
+    /// downloaded yet can succeed later at the same token.
+    public func getJointSnapshot() async throws -> JointSnapshot {
+        let request = Request.repositoryGetJointSnapshot(
+            handle,
+        )
+        let response = try await client.invoke(request)
+        switch response {
+        case .jointSnapshot(let value): return value
+        default:
+            throw UnexpectedResponse()
+        }
+    }
+
     public func getMetadata(_ key: String) async throws -> String? {
         let request = Request.repositoryGetMetadata(
             handle,
@@ -2706,10 +2763,15 @@ public class Repository {
     }
 
     /// Opens an existing file at the given path in the repository.
-    public func openFile(_ path: String) async throws -> File {
+    ///
+    /// - `joint_snapshot`: if given (see [Self::repository_get_joint_snapshot]), the file is opened
+    ///   and later read from exactly those snapshots, and it's read-only. Fails with
+    ///   `SnapshotNotFound` if any of the snapshots no longer exists.
+    public func openFile(_ path: String, _ jointSnapshot: JointSnapshot? = nil) async throws -> File {
         let request = Request.repositoryOpenFile(
             handle,
             path,
+            jointSnapshot,
         )
         let response = try await client.invoke(request)
         switch response {
@@ -2720,10 +2782,16 @@ public class Repository {
     }
 
     /// Returns the entries of the directory at the given path in the repository.
-    public func readDirectory(_ path: String) async throws -> [DirectoryEntry] {
+    ///
+    /// - `joint_snapshot`: if given (see [Self::repository_get_joint_snapshot]), the directory is
+    ///   read from exactly those snapshots. If some of its data hasn't been downloaded yet, this
+    ///   fails instead of falling back to an older version of the directory, and if any of the
+    ///   snapshots no longer exists, it fails with `SnapshotNotFound`.
+    public func readDirectory(_ path: String, _ jointSnapshot: JointSnapshot? = nil) async throws -> [DirectoryEntry] {
         let request = Request.repositoryReadDirectory(
             handle,
             path,
+            jointSnapshot,
         )
         let response = try await client.invoke(request)
         switch response {

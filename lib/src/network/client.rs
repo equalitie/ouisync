@@ -637,7 +637,7 @@ impl Inner {
 
         for branch_id in branches {
             let root_node = match reader
-                .load_latest_approved_root_node(branch_id, RootNodeFilter::Any)
+                .load_latest_approved_root_node_unpinned(branch_id, RootNodeFilter::Any)
                 .await
             {
                 Ok(root_node) => root_node,

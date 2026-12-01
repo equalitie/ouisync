@@ -64,6 +64,8 @@ pub enum ErrorCode {
     DirectoryNotEmpty = 2048 + 4,
     /// File or directory is busy
     ResourceBusy = 2048 + 5,
+    /// Snapshot no longer exists (e.g., because it has been replaced by a newer one)
+    SnapshotNotFound = 2048 + 6,
 
     // # Service errors
     /// Failed to initialize runtime
@@ -219,6 +221,7 @@ impl ToErrorCode for ouisync::Error {
             Self::Writer(_) => ErrorCode::Other,
             Self::Locked => ErrorCode::ResourceBusy,
             Self::StorageVersionMismatch => ErrorCode::InvalidData,
+            Self::SnapshotNotFound => ErrorCode::SnapshotNotFound,
         }
     }
 }

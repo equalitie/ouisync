@@ -247,6 +247,14 @@ template<> struct describe::Struct<Request::RepositoryGetInfoHash> : std::true_t
     }
 };
 
+template<> struct describe::Struct<Request::RepositoryGetJointSnapshot> : std::true_type {
+    static const describe::FieldsType fields_type = describe::FieldsType::ARRAY;
+    template<class Observer>
+    static void describe(Observer& o, Request::RepositoryGetJointSnapshot& v) {
+        o.field(v.repo);
+    }
+};
+
 template<> struct describe::Struct<Request::RepositoryGetMetadata> : std::true_type {
     static const describe::FieldsType fields_type = describe::FieldsType::ARRAY;
     template<class Observer>
@@ -370,6 +378,7 @@ template<> struct describe::Struct<Request::RepositoryOpenFile> : std::true_type
     static void describe(Observer& o, Request::RepositoryOpenFile& v) {
         o.field(v.repo);
         o.field(v.path);
+        o.field(v.joint_snapshot);
     }
 };
 
@@ -379,6 +388,7 @@ template<> struct describe::Struct<Request::RepositoryReadDirectory> : std::true
     static void describe(Observer& o, Request::RepositoryReadDirectory& v) {
         o.field(v.repo);
         o.field(v.path);
+        o.field(v.joint_snapshot);
     }
 };
 
@@ -1134,6 +1144,9 @@ template<> struct VariantBuilder<Request::Alternatives> {
         if (name == "RepositoryGetInfoHash") {
             return builder.template build<Request::RepositoryGetInfoHash>();
         }
+        if (name == "RepositoryGetJointSnapshot") {
+            return builder.template build<Request::RepositoryGetJointSnapshot>();
+        }
         if (name == "RepositoryGetMetadata") {
             return builder.template build<Request::RepositoryGetMetadata>();
         }
@@ -1499,6 +1512,14 @@ template<> struct describe::Struct<Response::File> : std::true_type {
     }
 };
 
+template<> struct describe::Struct<Response::JointSnapshot> : std::true_type {
+    static const describe::FieldsType fields_type = describe::FieldsType::DIRECT;
+    template<class Observer>
+    static void describe(Observer& o, Response::JointSnapshot& v) {
+        o.field(v.value);
+    }
+};
+
 template<> struct describe::Struct<Response::NatBehavior> : std::true_type {
     static const describe::FieldsType fields_type = describe::FieldsType::DIRECT;
     template<class Observer>
@@ -1747,6 +1768,9 @@ template<> struct VariantBuilder<Response::Alternatives> {
         }
         if (name == "File") {
             return builder.template build<Response::File>();
+        }
+        if (name == "JointSnapshot") {
+            return builder.template build<Response::JointSnapshot>();
         }
         if (name == "NatBehavior") {
             return builder.template build<Response::NatBehavior>();

@@ -34,7 +34,7 @@ pub(super) struct Patch {
 impl Patch {
     pub async fn new(tx: &mut ReadTransaction, branch_id: PublicKey) -> Result<Self, Error> {
         let (vv, root_hash, root_summary) = match tx
-            .load_latest_approved_root_node(&branch_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(&branch_id, RootNodeFilter::Any)
             .await
         {
             Ok(node) => {

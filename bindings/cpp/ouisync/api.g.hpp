@@ -418,6 +418,28 @@ public:
         return client->invoke<Response::String>(std::move(request), std::move(completion_token));
     }
 
+    /**
+     * Returns the current joint snapshot of the repository: an opaque token identifying the latest
+     * snapshot of each branch. Pass it to [Self::repository_read_directory] and
+     * [Self::repository_open_file] to read from exactly those snapshots.
+     *
+     * Equal tokens mean the content of the repository (its directories and files) hasn't changed,
+     * but not that nothing has changed: blocks of those snapshots can keep arriving without
+     * creating new snapshots. So a read at a token that failed because some data hadn't been
+     * downloaded yet can succeed later at the same token.
+     */
+    template<
+        boost::asio::completion_token_for<typename detail::InvokeSig<JointSnapshot>::type> CompletionToken
+    >
+    auto get_joint_snapshot(
+        CompletionToken completion_token
+    ) {
+        auto request = Request::RepositoryGetJointSnapshot{
+            handle,
+        };
+        return client->invoke<Response::JointSnapshot>(std::move(request), std::move(completion_token));
+    }
+
     template<
         boost::asio::completion_token_for<typename detail::InvokeSig<std::optional<std::string>>::type> CompletionToken
     >
@@ -617,34 +639,47 @@ public:
 
     /**
      * Opens an existing file at the given path in the repository.
+     *
+     * - `joint_snapshot`: if given (see [Self::repository_get_joint_snapshot]), the file is opened
+     *   and later read from exactly those snapshots, and it's read-only. Fails with
+     *   `SnapshotNotFound` if any of the snapshots no longer exists.
      */
     template<
         boost::asio::completion_token_for<typename detail::InvokeSig<File>::type> CompletionToken
     >
     auto open_file(
         const std::string& path,
+        const std::optional<JointSnapshot>& joint_snapshot,
         CompletionToken completion_token
     ) {
         auto request = Request::RepositoryOpenFile{
             handle,
             path,
+            joint_snapshot,
         };
         return client->invoke<Response::File>(std::move(request), std::move(completion_token));
     }
 
     /**
      * Returns the entries of the directory at the given path in the repository.
+     *
+     * - `joint_snapshot`: if given (see [Self::repository_get_joint_snapshot]), the directory is
+     *   read from exactly those snapshots. If some of its data hasn't been downloaded yet, this
+     *   fails instead of falling back to an older version of the directory, and if any of the
+     *   snapshots no longer exists, it fails with `SnapshotNotFound`.
      */
     template<
         boost::asio::completion_token_for<typename detail::InvokeSig<std::vector<DirectoryEntry>>::type> CompletionToken
     >
     auto read_directory(
         const std::string& path,
+        const std::optional<JointSnapshot>& joint_snapshot,
         CompletionToken completion_token
     ) {
         auto request = Request::RepositoryReadDirectory{
             handle,
             path,
+            joint_snapshot,
         };
         return client->invoke<Response::DirectoryEntries>(std::move(request), std::move(completion_token));
     }

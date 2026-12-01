@@ -138,7 +138,7 @@ mod tests {
 
         let mut r = store.acquire_read().await.unwrap();
         let root_hash = r
-            .load_latest_approved_root_node(&branch_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(&branch_id, RootNodeFilter::Any)
             .await
             .unwrap()
             .proof
@@ -183,13 +183,13 @@ mod tests {
         }
 
         let root_hash_a = tx
-            .load_latest_approved_root_node(&branch_a_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(&branch_a_id, RootNodeFilter::Any)
             .await
             .unwrap()
             .proof
             .hash;
         let root_hash_b = tx
-            .load_latest_approved_root_node(&branch_b_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(&branch_b_id, RootNodeFilter::Any)
             .await
             .unwrap()
             .proof

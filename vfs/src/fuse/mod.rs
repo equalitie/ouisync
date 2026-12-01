@@ -1035,7 +1035,8 @@ fn to_error_code(error: &Error) -> libc::c_int {
         | Error::MalformedData
         | Error::MalformedDirectory
         | Error::Writer(_)
-        | Error::StorageVersionMismatch => libc::EIO,
+        | Error::StorageVersionMismatch
+        | Error::SnapshotNotFound => libc::EIO,
         Error::EntryNotFound | Error::AmbiguousEntry => libc::ENOENT,
         Error::EntryExists => libc::EEXIST,
         Error::EntryIsFile => libc::ENOTDIR,

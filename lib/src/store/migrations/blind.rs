@@ -212,7 +212,7 @@ mod tests {
             .acquire_read()
             .await
             .unwrap()
-            .load_latest_approved_root_node(writer_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(writer_id, RootNodeFilter::Any)
             .await
             .unwrap()
             .summary

@@ -1,6 +1,9 @@
 use std::{future, net::Ipv4Addr};
 
-use crate::test_utils;
+use crate::{
+    protocol::{ErrorCode, ToErrorCode},
+    test_utils,
+};
 
 use super::*;
 use assert_matches::assert_matches;
@@ -334,7 +337,7 @@ async fn move_repository() {
 
     // Check the repo can be accessed via the API
     let file = state
-        .repository_open_file(repo, "test.txt".to_owned())
+        .repository_open_file(repo, "test.txt".to_owned(), None)
         .await
         .unwrap();
     let len = state.file_get_length(file).unwrap();
@@ -407,7 +410,7 @@ async fn attempt_to_move_repository_over_existing_file() {
 
     // Check the repo can still be accessed via the API
     let file = state
-        .repository_open_file(repo, "test.txt".to_owned())
+        .repository_open_file(repo, "test.txt".to_owned(), None)
         .await
         .unwrap();
     let len = state.file_get_length(file).unwrap();
@@ -863,6 +866,282 @@ async fn dht_lookup() {
         addrs.contains(&addr_0),
         "`{addrs:?}` expected to contain `{addr_0:?}`"
     );
+}
+
+#[tokio::test]
+async fn read_directory_version_hash() {
+    test_utils::init_log();
+
+    let (_temp_dir, state) = setup().await;
+    let handle = state
+        .session_create_repository("foo".into(), None, None, None, false, false, false)
+        .await
+        .unwrap();
+    let repo = state.repos.get_repository(handle).unwrap();
+
+    create_file(&repo, "a/b/1.txt", "one").await;
+    create_file(&repo, "z/1.txt", "one").await;
+
+    let before = version_hashes(&state, handle, "/").await;
+
+    // A change deep inside `a` changes the hash of `a` but not of its sibling `z`.
+    create_file(&repo, "a/b/2.txt", "two").await;
+    let after = version_hashes(&state, handle, "/").await;
+    assert_ne!(after["a"], before["a"]);
+    assert_eq!(after["z"], before["z"]);
+
+    // Modifying a file changes its hash and that of its parent directory.
+    let file_before = version_hashes(&state, handle, "z").await;
+    let mut file = repo.open_file("z/1.txt").await.unwrap();
+    file.truncate(0).unwrap();
+    file.write_all(b"changed").await.unwrap();
+    file.flush().await.unwrap();
+    assert_ne!(
+        version_hashes(&state, handle, "z").await["1.txt"],
+        file_before["1.txt"]
+    );
+    assert_ne!(version_hashes(&state, handle, "/").await["z"], after["z"]);
+
+    // Reading without changes gives the same hashes.
+    assert_eq!(
+        version_hashes(&state, handle, "/").await,
+        version_hashes(&state, handle, "/").await
+    );
+}
+
+/// The hashes seen by a reader change as it syncs changes from a remote writer.
+#[tokio::test]
+async fn read_directory_version_hash_of_synced_changes() {
+    test_utils::init_log();
+
+    let temp_dir = TempDir::new().unwrap();
+
+    let (remote_network, remote_repo, _remote_reg) =
+        create_remote_repository(&temp_dir.path().join("remote"))
+            .instrument(tracing::info_span!("remote"))
+            .await;
+
+    create_file(&remote_repo, "a/b/1.txt", "one").await;
+    create_file(&remote_repo, "z/1.txt", "one").await;
+
+    let remote_addr = remote_network
+        .listener_local_addrs()
+        .into_iter()
+        .next()
+        .unwrap();
+
+    let local_state = State::init(ConfigStore::new(temp_dir.path().join("local/config")))
+        .instrument(tracing::info_span!("local"))
+        .await
+        .unwrap();
+    local_state
+        .session_insert_store_dirs(vec![temp_dir.path().join("local/store")])
+        .await
+        .unwrap();
+    local_state
+        .session_bind_network(vec![PeerAddr::Quic((Ipv4Addr::LOCALHOST, 0).into())])
+        .await;
+    local_state.network.add_user_provided_peer(&remote_addr);
+
+    let handle = local_state
+        .session_create_repository(
+            "foo".into(),
+            None,
+            None,
+            Some(ShareToken::from(
+                remote_repo.secrets().with_mode(AccessMode::Read),
+            )),
+            true,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+    let local_repo = local_state.repos.get_repository(handle).unwrap();
+
+    wait_until(&local_repo, async || {
+        file_exists(&local_state, handle, "a/b", "1.txt").await
+            && file_exists(&local_state, handle, "z", "1.txt").await
+    })
+    .await;
+    let before = version_hashes(&local_state, handle, "/").await;
+
+    create_file(&remote_repo, "a/b/2.txt", "two").await;
+
+    wait_until(&local_repo, async || {
+        file_exists(&local_state, handle, "a/b", "2.txt").await
+    })
+    .await;
+    let after = version_hashes(&local_state, handle, "/").await;
+
+    assert_ne!(after["a"], before["a"]);
+    assert_eq!(after["z"], before["z"]);
+}
+
+#[tokio::test]
+async fn read_at_joint_snapshot() {
+    test_utils::init_log();
+
+    let (_temp_dir, state) = setup().await;
+    let handle = state
+        .session_create_repository("foo".into(), None, None, None, false, false, false)
+        .await
+        .unwrap();
+    let repo = state.repos.get_repository(handle).unwrap();
+    create_file(&repo, "dir/1.txt", "one").await;
+
+    let snapshot = state.repository_get_joint_snapshot(handle).await.unwrap();
+
+    // Same token while nothing changes, and reading with it gives the same as without.
+    assert_eq!(
+        state.repository_get_joint_snapshot(handle).await.unwrap(),
+        snapshot
+    );
+    assert_eq!(
+        state
+            .repository_read_directory(handle, "dir".into(), Some(snapshot.clone()))
+            .await
+            .unwrap(),
+        state
+            .repository_read_directory(handle, "dir".into(), None)
+            .await
+            .unwrap(),
+    );
+
+    // A file opened at a joint snapshot is read-only.
+    let file = state
+        .repository_open_file(handle, "dir/1.txt".into(), Some(snapshot.clone()))
+        .await
+        .unwrap();
+    assert_eq!(state.file_read(file, 0, 3).await.unwrap(), b"one");
+    // Snapshots are read only
+    assert_eq!(
+        state
+            .file_write(file, 0, b"two".to_vec())
+            .await
+            .unwrap_err()
+            .to_error_code(),
+        ErrorCode::PermissionDenied
+    );
+    state.file_close(file).await.unwrap();
+
+    // After a change, the old snapshot is gone.
+    create_file(&repo, "dir/2.txt", "two").await;
+    assert_ne!(
+        state.repository_get_joint_snapshot(handle).await.unwrap(),
+        snapshot
+    );
+    assert_eq!(
+        state
+            .repository_read_directory(handle, "dir".into(), Some(snapshot))
+            .await
+            .unwrap_err()
+            .to_error_code(),
+        ErrorCode::SnapshotNotFound
+    );
+}
+
+/// A reader can read a synced repository at its current joint snapshot.
+#[tokio::test]
+async fn read_synced_repository_at_joint_snapshot() {
+    test_utils::init_log();
+
+    let temp_dir = TempDir::new().unwrap();
+
+    let (remote_network, remote_repo, _remote_reg) =
+        create_remote_repository(&temp_dir.path().join("remote"))
+            .instrument(tracing::info_span!("remote"))
+            .await;
+    create_file(&remote_repo, "a/1.txt", "one").await;
+
+    let remote_addr = remote_network
+        .listener_local_addrs()
+        .into_iter()
+        .next()
+        .unwrap();
+
+    let local_state = State::init(ConfigStore::new(temp_dir.path().join("local/config")))
+        .instrument(tracing::info_span!("local"))
+        .await
+        .unwrap();
+    local_state
+        .session_insert_store_dirs(vec![temp_dir.path().join("local/store")])
+        .await
+        .unwrap();
+    local_state
+        .session_bind_network(vec![PeerAddr::Quic((Ipv4Addr::LOCALHOST, 0).into())])
+        .await;
+    local_state.network.add_user_provided_peer(&remote_addr);
+
+    let handle = local_state
+        .session_create_repository(
+            "foo".into(),
+            None,
+            None,
+            Some(ShareToken::from(
+                remote_repo.secrets().with_mode(AccessMode::Read),
+            )),
+            true,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+    let local_repo = local_state.repos.get_repository(handle).unwrap();
+
+    // Reads at the current joint snapshot either fail (not synced yet) or return the actual
+    // content of that snapshot, so wait until they succeed.
+    let entries = Arc::new(std::sync::Mutex::new(None));
+    wait_until(&local_repo, async || {
+        let Ok(snapshot) = local_state.repository_get_joint_snapshot(handle).await else {
+            return false;
+        };
+        match local_state
+            .repository_read_directory(handle, "a".into(), Some(snapshot))
+            .await
+        {
+            Ok(list) => {
+                *entries.lock().unwrap() = Some(list);
+                true
+            }
+            Err(_) => false,
+        }
+    })
+    .await;
+
+    let entries = entries.lock().unwrap().take().unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        ["1.txt"]
+    );
+}
+
+/// Returns the version hashes of the entries of the directory at `path`, by entry name.
+async fn version_hashes(
+    state: &State,
+    handle: RepositoryHandle,
+    path: &str,
+) -> BTreeMap<String, Vec<u8>> {
+    state
+        .repository_read_directory(handle, path.to_owned(), None)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|entry| (entry.name, entry.version_hash))
+        .collect()
+}
+
+/// Whether the directory at `dir` contains the file `name`. False also if `dir` can't be read
+/// (yet).
+async fn file_exists(state: &State, handle: RepositoryHandle, dir: &str, name: &str) -> bool {
+    state
+        .repository_read_directory(handle, dir.to_owned(), None)
+        .await
+        .map(|entries| entries.iter().any(|entry| entry.name == name))
+        .unwrap_or(false)
 }
 
 async fn setup() -> (TempDir, State) {
