@@ -793,7 +793,7 @@ mod tests {
 
     // Sending to a closed port triggers an ICMP "port unreachable" which some platforms (e.g.,
     // Windows) report as an error on the next recv. That must not kill the endpoint.
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn send_to_closed_port() {
         let (connector, _acceptor, _) =
             configure((Ipv4Addr::LOCALHOST, 0).into(), Default::default()).unwrap();
@@ -825,7 +825,7 @@ mod tests {
         assert!(!connector.has_failed());
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn strict_port() {
         let taken = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let addr = taken.local_addr().unwrap();
@@ -837,7 +837,7 @@ mod tests {
         assert_ne!(acceptor.local_addr().port(), addr.port());
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn hard_close_releases_port() {
         let (connector, acceptor, side_channel_maker) =
             configure((Ipv4Addr::LOCALHOST, 0).into(), Default::default()).unwrap();
@@ -857,7 +857,7 @@ mod tests {
         assert!(!connector.has_failed());
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn kill() {
         let (connector, acceptor, _) =
             configure((Ipv4Addr::LOCALHOST, 0).into(), Default::default()).unwrap();
@@ -877,7 +877,7 @@ mod tests {
         assert!(std::net::UdpSocket::bind(addr).is_err());
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn side_channel() {
         let (_connector, acceptor, side_channel_maker) =
             configure((Ipv4Addr::LOCALHOST, 0).into(), Default::default()).unwrap();

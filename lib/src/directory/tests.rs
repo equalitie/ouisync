@@ -5,14 +5,14 @@ use crate::{
     db,
     event::EventSender,
     store::Store,
-    test_utils,
+    test_utils::{self, init_log},
 };
 use assert_matches::assert_matches;
 use std::collections::BTreeSet;
 use tempfile::TempDir;
 use tracing::Instrument;
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn create_and_list_entries() {
     let (_base_dir, branch) = setup().await;
 
@@ -52,7 +52,7 @@ async fn create_and_list_entries() {
 }
 
 // TODO: test update existing directory
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn add_entry_to_existing_directory() {
     let (_base_dir, branch) = setup().await;
 
@@ -67,7 +67,7 @@ async fn add_entry_to_existing_directory() {
         .unwrap();
     dir.create_file("two.txt".into()).await.unwrap();
 
-    // Reopen it again and check boths files are still there.
+    // Reopen it again and check both files are still there.
     let dir = branch
         .open_root(DirectoryLocking::Enabled, DirectoryFallback::Disabled)
         .await
@@ -76,7 +76,7 @@ async fn add_entry_to_existing_directory() {
     assert!(dir.lookup("two.txt").is_ok());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_file() {
     let (_base_dir, branch) = setup().await;
 
@@ -96,7 +96,7 @@ async fn remove_file() {
         .await
         .unwrap();
     parent_dir
-        .remove_entry(name, branch.id(), file_vv)
+        .remove_entry(name, branch.id(), &file_vv)
         .await
         .unwrap();
 
@@ -120,7 +120,7 @@ async fn remove_file() {
 }
 
 // Rename a file without moving it to another directory.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn rename_file() {
     crate::test_utils::init_log();
 
@@ -147,16 +147,8 @@ async fn rename_file() {
         .unwrap();
     let mut parent_dir_dst = parent_dir_src.clone();
 
-    let entry_to_move = parent_dir_src.lookup(src_name).unwrap().clone_data();
-
     parent_dir_src
-        .move_entry(
-            src_name,
-            entry_to_move,
-            &mut parent_dir_dst,
-            dst_name,
-            VersionVector::first(*branch.id()),
-        )
+        .move_entry(src_name, &mut parent_dir_dst, dst_name)
         .await
         .unwrap();
 
@@ -183,7 +175,7 @@ async fn rename_file() {
     assert_matches!(src_entry, EntryRef::Tombstone(_));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_file_within_branch() {
     let (_base_dir, branch) = setup().await;
 
@@ -192,10 +184,7 @@ async fn move_file_within_branch() {
 
     // Create a directory with a single file.
     let mut root_dir = branch.open_or_create_root().await.unwrap();
-    let mut aux_dir = root_dir
-        .create_directory("aux".into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    let mut aux_dir = root_dir.create_directory("aux".into()).await.unwrap();
 
     let mut file = root_dir.create_file(file_name.into()).await.unwrap();
     file.write_all(content).await.unwrap();
@@ -210,16 +199,8 @@ async fn move_file_within_branch() {
     // Move the file from ./ to ./aux/
     //
 
-    let entry_to_move = root_dir.lookup(file_name).unwrap().clone_data();
-
     root_dir
-        .move_entry(
-            file_name,
-            entry_to_move,
-            &mut aux_dir,
-            file_name,
-            VersionVector::first(*branch.id()),
-        )
+        .move_entry(file_name, &mut aux_dir, file_name)
         .await
         .unwrap();
 
@@ -247,22 +228,22 @@ async fn move_file_within_branch() {
 
     drop(file);
 
+    // The source is replaced with a tombstone.
+    assert_matches!(
+        branch
+            .open_root(DirectoryLocking::Enabled, DirectoryFallback::Disabled)
+            .await
+            .unwrap()
+            .lookup(file_name),
+        Ok(EntryRef::Tombstone(_))
+    );
+
     //
     // Now move it back from ./aux/ to ./
     //
 
-    let entry_to_move = aux_dir.lookup(file_name).unwrap().clone_data();
-
-    let tombstone_vv = root_dir.lookup(file_name).unwrap().version_vector().clone();
-
     aux_dir
-        .move_entry(
-            file_name,
-            entry_to_move,
-            &mut root_dir,
-            file_name,
-            tombstone_vv.incremented(*branch.id()),
-        )
+        .move_entry(file_name, &mut root_dir, file_name)
         .await
         .unwrap();
 
@@ -285,7 +266,7 @@ async fn move_file_within_branch() {
 //     $ touch dir/cow.txt
 //     $ mkdir dst
 //     $ mv dir dst/
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_non_empty_directory() {
     let (_base_dir, branch) = setup().await;
 
@@ -296,10 +277,7 @@ async fn move_non_empty_directory() {
 
     // Create a directory with a single file.
     let mut root_dir = branch.open_or_create_root().await.unwrap();
-    let mut dir = root_dir
-        .create_directory(dir_name.into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    let mut dir = root_dir.create_directory(dir_name.into()).await.unwrap();
 
     let mut file = dir.create_file(file_name.into()).await.unwrap();
     file.write_all(content).await.unwrap();
@@ -310,20 +288,12 @@ async fn move_non_empty_directory() {
     drop(dir);
 
     let mut dst_dir = root_dir
-        .create_directory(dst_dir_name.into(), rand::random(), &VersionVector::new())
+        .create_directory(dst_dir_name.into())
         .await
         .unwrap();
 
-    let entry_to_move = root_dir.lookup(dir_name).unwrap().clone_data();
-
     root_dir
-        .move_entry(
-            dir_name,
-            entry_to_move,
-            &mut dst_dir,
-            dir_name,
-            VersionVector::first(*branch.id()),
-        )
+        .move_entry(dir_name, &mut dst_dir, dir_name)
         .await
         .unwrap();
 
@@ -356,7 +326,7 @@ async fn move_non_empty_directory() {
     assert_eq!(&file_id, file.blob_id());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_subdirectory() {
     let (_base_dir, branch) = setup().await;
 
@@ -364,10 +334,7 @@ async fn remove_subdirectory() {
 
     // Create a directory with a single subdirectory.
     let mut parent_dir = branch.open_or_create_root().await.unwrap();
-    let dir = parent_dir
-        .create_directory(name.into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    let dir = parent_dir.create_directory(name.into()).await.unwrap();
     let dir_vv = dir.version_vector().await.unwrap();
     drop(dir);
 
@@ -377,7 +344,7 @@ async fn remove_subdirectory() {
         .await
         .unwrap();
     parent_dir
-        .remove_entry(name, branch.id(), dir_vv)
+        .remove_entry(name, branch.id(), &dir_vv)
         .await
         .unwrap();
 
@@ -389,7 +356,7 @@ async fn remove_subdirectory() {
     assert_matches!(parent_dir.lookup(name), Ok(EntryRef::Tombstone(_)));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn fork_sanity_check() {
     test_utils::init_log();
 
@@ -399,10 +366,7 @@ async fn fork_sanity_check() {
 
     // Create a nested directory by branch 0
     let mut root0 = branch0.open_or_create_root().await.unwrap();
-    let dir0 = root0
-        .create_directory("dir".into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    let dir0 = root0.create_directory("dir".into()).await.unwrap();
 
     // Fork it into branch 1
     let mut dir1 = dir0
@@ -457,26 +421,22 @@ async fn fork_sanity_check() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn fork_over_tombstone() {
+    init_log();
+
     let (_base_dir, [branch0, branch1]) = setup_multiple().await;
 
     // Create a directory in branch 0 and delete it.
     let mut root0 = branch0.open_or_create_root().await.unwrap();
-    root0
-        .create_directory("dir".into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    root0.create_directory("dir".into()).await.unwrap();
 
     let vv = root0.lookup("dir").unwrap().version_vector().clone();
-    root0.remove_entry("dir", branch0.id(), vv).await.unwrap();
+    root0.remove_entry("dir", branch0.id(), &vv).await.unwrap();
 
     // Create a directory with the same name in branch 1.
     let mut root1 = branch1.open_or_create_root().await.unwrap();
-    root1
-        .create_directory("dir".into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    root1.create_directory("dir".into()).await.unwrap();
 
     // Open it by branch 0 and fork it.
     let root1_on_0 = branch1
@@ -499,7 +459,7 @@ async fn fork_over_tombstone() {
     assert_matches!(root0.lookup("dir"), Ok(EntryRef::Directory(_)));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn fork_over_existing_directory() {
     let (_base_dir, [branch0, branch1]) = setup_multiple().await;
 
@@ -507,29 +467,19 @@ async fn fork_over_existing_directory() {
 
     // Create the directories with the same name but different blob id in each branch.
     let mut root0 = branch0.open_or_create_root().await.unwrap();
-    let dir0 = root0
-        .create_directory(name.into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    let dir0 = root0.create_directory(name.into()).await.unwrap();
 
     let mut root1 = branch1.open_or_create_root().await.unwrap();
-    let _dir1 = root1
-        .create_directory(name.into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    let _dir1 = root1.create_directory(name.into()).await.unwrap();
 
-    // Fork back and forth. Afterwards both dirs should have the same blob id and vv.
+    // Fork back and forth. Afterwards both dirs should have the same blob id.
     let dir1 = dir0.fork(&branch1).await.unwrap();
     let dir0 = dir1.fork(&branch0).await.unwrap();
 
     assert_eq!(dir0.blob_id(), dir1.blob_id());
-    assert_eq!(
-        dir0.version_vector().await.unwrap(),
-        dir1.version_vector().await.unwrap()
-    );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn modify_directory_concurrently() {
     let (_base_dir, branch) = setup().await;
     let mut root = branch.open_or_create_root().await.unwrap();
@@ -537,10 +487,7 @@ async fn modify_directory_concurrently() {
     // Obtain two instances of the same directory, create a new file in one of them and verify
     // the file also exists in the other after refresh.
 
-    let mut dir0 = root
-        .create_directory("dir".to_owned(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    let mut dir0 = root.create_directory("dir".to_owned()).await.unwrap();
     let mut dir1 = root
         .lookup("dir")
         .unwrap()
@@ -566,7 +513,7 @@ async fn modify_directory_concurrently() {
     assert_eq!(file1.read_to_end().await.unwrap(), b"hello");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_remote_only_entry() {
     let (_base_dir, local_branch) = setup().await;
 
@@ -577,7 +524,7 @@ async fn remove_remote_only_entry() {
     let remote_id = PublicKey::random();
     let remote_vv = vv![remote_id => 1]; // pretend there is a remote file with this vv
 
-    root.remove_entry(name, &remote_id, remote_vv.clone())
+    root.remove_entry(name, &remote_id, &remote_vv)
         .await
         .unwrap();
 
@@ -589,8 +536,10 @@ async fn remove_remote_only_entry() {
     assert!(*local_vv > remote_vv);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_concurrent_entry() {
+    init_log();
+
     let (_base_dir, local_branch) = setup().await;
     let mut root = local_branch.open_or_create_root().await.unwrap();
 
@@ -600,7 +549,7 @@ async fn remove_concurrent_entry() {
     let remote_id = PublicKey::random();
     let remote_vv = vv![remote_id => 1]; // pretend there is a remote file with this vv
 
-    root.remove_entry(name, &remote_id, remote_vv.clone())
+    root.remove_entry(name, &remote_id, &remote_vv)
         .await
         .unwrap();
 
@@ -612,7 +561,40 @@ async fn remove_concurrent_entry() {
     assert!(*local_vv > remote_vv);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+// Removing a remote entry that has already been forked into the local branch (but not modified
+// locally) removes the local copy as well.
+#[tokio::test]
+async fn remove_remote_entry_already_forked() {
+    let (_base_dir, [local_branch, remote_branch]) = setup_multiple::<2>().await;
+
+    let name = "foo.txt";
+
+    let mut remote_root = remote_branch.open_or_create_root().await.unwrap();
+    let mut file = remote_root.create_file(name.to_owned()).await.unwrap();
+    file.flush().await.unwrap();
+    file.fork(local_branch.clone()).await.unwrap();
+    drop(file);
+
+    remote_root.refresh().await.unwrap();
+    let remote_vv = remote_root.lookup(name).unwrap().version_vector().clone();
+
+    let mut local_root = local_branch.open_or_create_root().await.unwrap();
+    assert_matches!(local_root.lookup(name), Ok(EntryRef::File(_)));
+
+    local_root
+        .remove_entry(name, remote_branch.id(), &remote_vv)
+        .await
+        .unwrap();
+
+    let local_vv = assert_matches!(
+        local_root.lookup(name),
+        Ok(EntryRef::Tombstone(entry)) => entry.version_vector()
+    );
+
+    assert!(*local_vv > remote_vv);
+}
+
+#[tokio::test]
 async fn remove_non_existing_local_entry() {
     let (_base_dir, local_branch) = setup().await;
     let mut root = local_branch.open_or_create_root().await.unwrap();
@@ -620,7 +602,7 @@ async fn remove_non_existing_local_entry() {
 
     let vv0 = local_branch.version_vector().await.unwrap();
 
-    root.remove_entry(name, local_branch.id(), VersionVector::new())
+    root.remove_entry(name, local_branch.id(), &VersionVector::new())
         .await
         .unwrap();
 
@@ -628,7 +610,7 @@ async fn remove_non_existing_local_entry() {
     assert!(vv1 > vv0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn create_tombstone_over_non_existing_entry() {
     let (_base_dir, local_branch) = setup().await;
     let mut root = local_branch.open_or_create_root().await.unwrap();
@@ -645,11 +627,11 @@ async fn create_tombstone_over_non_existing_entry() {
     .unwrap();
 
     let vv1 = local_branch.version_vector().await.unwrap();
-    assert!(vv1 > vv0);
+    assert_eq!(vv1, vv0);
     assert_matches!(root.lookup(name), Ok(EntryRef::Tombstone(_)));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn create_tombstone_over_existing_entry() {
     let (_base_dir, local_branch) = setup().await;
     let mut root = local_branch.open_or_create_root().await.unwrap();
@@ -664,17 +646,20 @@ async fn create_tombstone_over_existing_entry() {
 
     root.create_tombstone(
         name,
-        EntryTombstoneData::new(TombstoneCause::Removed, file_vv.incremented(remote_id)),
+        EntryTombstoneData::new(
+            TombstoneCause::Removed,
+            file_vv.merged(&VersionVector::single(remote_id, 1)),
+        ),
     )
     .await
     .unwrap();
 
     let vv1 = local_branch.version_vector().await.unwrap();
-    assert!(vv1 > vv0);
+    assert_eq!(vv1, vv0);
     assert_matches!(root.lookup(name), Ok(EntryRef::Tombstone(_)));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn create_tombstone_is_idempotent() {
     let (_base_dir, local_branch) = setup().await;
     let mut root = local_branch.open_or_create_root().await.unwrap();
@@ -690,7 +675,7 @@ async fn create_tombstone_is_idempotent() {
         .unwrap()
         .version_vector()
         .clone()
-        .incremented(remote_id);
+        .merged(&VersionVector::single(remote_id, 1));
 
     root.create_tombstone(
         name,
@@ -700,7 +685,7 @@ async fn create_tombstone_is_idempotent() {
     .unwrap();
 
     let proof1 = local_branch.proof().await.unwrap();
-    assert!(proof1.version_vector > proof0.version_vector);
+    assert_eq!(proof1.version_vector, proof0.version_vector);
 
     root.create_tombstone(
         name,

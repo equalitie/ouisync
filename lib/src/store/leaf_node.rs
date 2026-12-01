@@ -326,7 +326,7 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn save_new_present() {
         let (_base_dir, pool) = setup().await;
 
@@ -353,7 +353,7 @@ mod tests {
         assert_eq!(node.block_presence, SingleBlockPresence::Present);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn save_new_missing() {
         let (_base_dir, pool) = setup().await;
 
@@ -380,7 +380,7 @@ mod tests {
         assert_eq!(node.block_presence, SingleBlockPresence::Missing);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn save_missing_node_over_existing_missing_one() {
         let (_base_dir, pool) = setup().await;
 
@@ -410,7 +410,7 @@ mod tests {
         assert_eq!(node.block_presence, SingleBlockPresence::Missing);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn save_missing_node_over_existing_present_one() {
         let (_base_dir, pool) = setup().await;
 
@@ -440,7 +440,7 @@ mod tests {
         assert_eq!(node.block_presence, SingleBlockPresence::Present);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn set_present_on_node_with_missing_block() {
         let (_base_dir, pool) = setup().await;
 
@@ -478,7 +478,7 @@ mod tests {
         );
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn set_present_on_node_with_present_block() {
         let (_base_dir, pool) = setup().await;
 
@@ -499,7 +499,7 @@ mod tests {
         );
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn set_present_on_node_that_does_not_exist() {
         let (_base_dir, pool) = setup().await;
 
@@ -515,7 +515,7 @@ mod tests {
         )
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn filter_missing_returns_missing_and_unreferenced() {
         let (_base_dir, pool) = setup().await;
 

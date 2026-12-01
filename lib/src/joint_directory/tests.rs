@@ -17,7 +17,7 @@ use futures_util::future;
 use rand::{SeedableRng, rngs::StdRng};
 use tempfile::TempDir;
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn no_conflict() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -48,7 +48,7 @@ async fn no_conflict() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn conflict_independent_files() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -109,7 +109,7 @@ async fn conflict_independent_files() {
     assert_unique_and_ordered(2, root.entries());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn conflict_forked_files() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -158,21 +158,15 @@ async fn conflict_forked_files() {
     assert_unique_and_ordered(2, root.entries());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn conflict_directories() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
     let mut root0 = branch0.open_or_create_root().await.unwrap();
-    root0
-        .create_directory("dir".to_owned(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    root0.create_directory("dir".to_owned()).await.unwrap();
 
     let mut root1 = branch1.open_or_create_root().await.unwrap();
-    root1
-        .create_directory("dir".to_owned(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    root1.create_directory("dir".to_owned()).await.unwrap();
 
     let root = JointDirectory::new(Some(branch0.clone()), [root0, root1]);
 
@@ -185,7 +179,7 @@ async fn conflict_directories() {
     assert_eq!(directories[0].unique_name(), "dir");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn conflict_file_and_single_version_directory() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -194,10 +188,7 @@ async fn conflict_file_and_single_version_directory() {
     create_file(&mut root0, "config", &[]).await;
 
     let mut root1 = branch1.open_or_create_root().await.unwrap();
-    root1
-        .create_directory("config".to_owned(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    root1.create_directory("config".to_owned()).await.unwrap();
 
     let root = JointDirectory::new(Some(branch0.clone()), [root0, root1]);
 
@@ -241,7 +232,7 @@ async fn conflict_file_and_single_version_directory() {
     assert_eq!(entry.entry_type(), EntryType::Directory);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn conflict_file_and_multi_version_directory() {
     let (_base_dir, mut branches): (_, [_; 3]) = setup().await;
 
@@ -254,16 +245,10 @@ async fn conflict_file_and_multi_version_directory() {
     create_file(&mut root0, "config", &[]).await;
 
     let mut root1 = branch1.open_or_create_root().await.unwrap();
-    root1
-        .create_directory("config".to_owned(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    root1.create_directory("config".to_owned()).await.unwrap();
 
     let mut root2 = branch2.open_or_create_root().await.unwrap();
-    root2
-        .create_directory("config".to_owned(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    root2.create_directory("config".to_owned()).await.unwrap();
 
     let root = JointDirectory::new(Some(branch0.clone()), [root0, root1, root2]);
 
@@ -291,7 +276,7 @@ async fn conflict_file_and_multi_version_directory() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn conflict_identical_versions() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -327,7 +312,7 @@ async fn conflict_identical_versions() {
     assert_eq!(file.branch().id(), branch1.id());
     drop(file);
 
-    // The file can also be retreived using `lookup`...
+    // The file can also be retrieved using `lookup`...
     let mut versions = root.lookup("file.txt");
     assert!(versions.next().is_some());
     assert!(versions.next().is_none());
@@ -340,23 +325,17 @@ async fn conflict_identical_versions() {
 // TODO: test conflict_multiple_files_and_directories
 // TODO: test conflict_file_with_name_containing_branch_prefix
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn cd_into_concurrent_directory() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
     let mut root0 = branch0.open_or_create_root().await.unwrap();
 
-    let mut dir0 = root0
-        .create_directory("pics".to_owned(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    let mut dir0 = root0.create_directory("pics".to_owned()).await.unwrap();
     create_file(&mut dir0, "dog.jpg", &[]).await;
 
     let mut root1 = branch1.open_or_create_root().await.unwrap();
-    let mut dir1 = root1
-        .create_directory("pics".to_owned(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    let mut dir1 = root1.create_directory("pics".to_owned()).await.unwrap();
     create_file(&mut dir1, "cat.jpg", &[]).await;
 
     let root = JointDirectory::new(Some(branch0.clone()), [root0, root1]);
@@ -368,7 +347,7 @@ async fn cd_into_concurrent_directory() {
     assert_eq!(entries[1].name(), "dog.jpg");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_locally_non_existing_file() {
     // 0 - local, 1 - remote
     let (_base_dir, [branch0, branch1]) = setup().await;
@@ -409,7 +388,7 @@ async fn merge_locally_non_existing_file() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_locally_older_file() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -463,7 +442,7 @@ async fn merge_locally_older_file() {
     assert!(local_vv >= remote_vv, "{local_vv:?} >= {remote_vv:?}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_locally_newer_file() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -509,7 +488,7 @@ async fn merge_locally_newer_file() {
 mod attempt_to_merge_concurrent_file {
     use super::*;
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn in_root() {
         test_utils::init_log();
 
@@ -517,7 +496,7 @@ mod attempt_to_merge_concurrent_file {
         case(local_branch, remote_branch, "/").await;
     }
 
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn in_subdirectory() {
         test_utils::init_log();
 
@@ -531,10 +510,9 @@ mod attempt_to_merge_concurrent_file {
             .await
             .unwrap();
         create_file(&mut remote_dir, "cat.jpg", b"v0").await;
-        remote_dir.refresh().await.unwrap();
 
         merge(&[&local_branch, &remote_branch])
-            .instrument(tracing::info_span!("merge"))
+            .instrument(tracing::info_span!("merge 1"))
             .await
             .unwrap();
 
@@ -553,7 +531,9 @@ mod attempt_to_merge_concurrent_file {
         remote_dir.refresh().await.unwrap();
 
         assert_matches!(
-            merge(&[&local_branch, &remote_branch]).await,
+            merge(&[&local_branch, &remote_branch])
+                .instrument(tracing::info_span!("merge 2"))
+                .await,
             Ok(MergeStatus::Conflict)
         );
 
@@ -602,11 +582,11 @@ mod merge_is_commutative {
         .await;
 
         // Run the test on staging branches (cloned from the original branches and wiped out before
-        // each subcase) to prevent the subcases from affecting each other.
+        // each sub-case) to prevent the sub-cases from affecting each other.
         let staging_id_a = PublicKey::random();
         let staging_id_b = PublicKey::random();
 
-        // Subcase 0: merge(a, b)
+        // Sub-case 0: merge(a, b)
         let d0 = async {
             let staging_a = a.clone_into(staging_id_a).await.unwrap();
             let staging_b = b.clone_into(staging_id_b).await.unwrap();
@@ -618,7 +598,7 @@ mod merge_is_commutative {
         .instrument(tracing::info_span!("act: (a, b)"))
         .await;
 
-        // Subcase 1: merge(b, a)
+        // Sub-case 1: merge(b, a)
         let d1 = async {
             remove_branches(a.store(), &[staging_id_a, staging_id_b])
                 .await
@@ -677,16 +657,16 @@ mod merge_is_associative {
             generate(&b, content_b).await.unwrap();
             generate(&c, content_c).await.unwrap();
         }
-        .instrument(tracing::info_span!("arange"))
+        .instrument(tracing::info_span!("arrange"))
         .await;
 
         // Run the test on staging branches (cloned from the original branches and wiped out before
-        // each subcase) to prevent the subcases from affecting each other.
+        // each sub-case) to prevent the sub-cases from affecting each other.
         let staging_id_a = PublicKey::random();
         let staging_id_b = PublicKey::random();
         let staging_id_c = PublicKey::random();
 
-        // Subcase 0: merge(merge(a, b), c)
+        // Sub-case 0: merge(merge(a, b), c)
         let d0 = async {
             let staging_a = a.clone_into(staging_id_a).await.unwrap();
             let staging_b = b.clone_into(staging_id_b).await.unwrap();
@@ -700,7 +680,7 @@ mod merge_is_associative {
         .instrument(tracing::info_span!("act: ((a, b), c)"))
         .await;
 
-        // Subcase 1: merge(a, merge(b, c))
+        // Sub-case 1: merge(a, merge(b, c))
         let d1 = async {
             remove_branches(a.store(), &[staging_id_a, staging_id_b, staging_id_c])
                 .await
@@ -797,7 +777,7 @@ mod merge_is_idempotent {
     case!(file_and_dir_with_file, &["file-a.txt"], &["dir/file-b.txt"]);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_create_file_roundtrip() {
     let (_base_dir, [branch_l, branch_r]) = setup().await;
 
@@ -848,7 +828,7 @@ async fn merge_create_file_roundtrip() {
     assert_eq!(vv_r_2, vv_r_1);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_create_and_remove_file() {
     let (_base_dir, [branch_l, branch_r]) = setup().await;
 
@@ -878,7 +858,7 @@ async fn merge_create_and_remove_file() {
         .version_vector()
         .clone();
     root_r
-        .remove_entry("monkey.jpg", branch_r.id(), file_vv)
+        .remove_entry("monkey.jpg", branch_r.id(), &file_vv)
         .instrument(tracing::info_span!("remove"))
         .await
         .unwrap();
@@ -896,7 +876,7 @@ async fn merge_create_and_remove_file() {
     assert_eq!(vv_l, vv_r);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_remote_only() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
@@ -916,7 +896,7 @@ async fn merge_remote_only() {
     local_root.lookup("cat.jpg").unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_sequential_modifications() {
     let (_base_dir, [branch0, branch1]) = setup_with_rng(StdRng::seed_from_u64(0)).await;
 
@@ -964,25 +944,19 @@ async fn merge_sequential_modifications() {
     assert_eq!(content, b"v1");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_concurrent_directories() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
     let mut local_root = branch0.open_or_create_root().await.unwrap();
-    let mut local_dir = local_root
-        .create_directory("dir".into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    let mut local_dir = local_root.create_directory("dir".into()).await.unwrap();
     create_file(&mut local_dir, "dog.jpg", &[]).await;
 
     local_dir.refresh().await.unwrap();
     let local_dir_vv = local_dir.version_vector().await.unwrap();
 
     let mut remote_root = branch1.open_or_create_root().await.unwrap();
-    let mut remote_dir = remote_root
-        .create_directory("dir".into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    let mut remote_dir = remote_root.create_directory("dir".into()).await.unwrap();
     create_file(&mut remote_dir, "cat.jpg", &[]).await;
 
     remote_dir.refresh().await.unwrap();
@@ -1004,19 +978,14 @@ async fn merge_concurrent_directories() {
     // version vectors are merged
     assert_eq!(entry.version_vector(), &local_dir_vv.merged(&remote_dir_vv));
 
-    let dir = entry
-        .directory()
-        .unwrap()
-        .open(DirectoryFallback::Disabled)
-        .await
-        .unwrap();
+    let dir = open_directory(&local_root, "dir").await;
     assert_eq!(dir.entries().count(), 2);
 
     dir.lookup("dog.jpg").unwrap().file().unwrap();
     dir.lookup("cat.jpg").unwrap().file().unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_file_and_tombstone() {
     // Create two branches.
     let (_base_dir, [branch_l, branch_r]) = setup().await;
@@ -1033,7 +1002,7 @@ async fn merge_file_and_tombstone() {
 
     // Remove the file in the remote branch.
     root_r
-        .remove_entry("dog.jpg", branch_r.id(), file_vv)
+        .remove_entry("dog.jpg", branch_r.id(), &file_vv)
         .await
         .unwrap();
 
@@ -1053,7 +1022,7 @@ async fn merge_file_and_tombstone() {
     assert!(entry.is_tombstone());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_moved_file() {
     // Create two branches.
     let (_base_dir, [branch0, branch1]) = setup().await;
@@ -1077,20 +1046,13 @@ async fn merge_moved_file() {
 
     // Create a new directory in the remote branch
     let mut dir = remote_root
-        .create_directory(dir_name.to_owned(), rand::random(), &VersionVector::new())
+        .create_directory(dir_name.to_owned())
         .await
         .unwrap();
 
     // Move the file into the new directory
-    let entry_data = remote_root.lookup(file_name).unwrap().clone_data();
     remote_root
-        .move_entry(
-            file_name,
-            entry_data,
-            &mut dir,
-            file_name,
-            VersionVector::first(*branch1.id()),
-        )
+        .move_entry(file_name, &mut dir, file_name)
         .await
         .unwrap();
 
@@ -1105,14 +1067,7 @@ async fn merge_moved_file() {
     // The file is moved from it's original location to the new directory
     assert_matches!(local_root.lookup(file_name), Ok(EntryRef::Tombstone(_)));
 
-    let dir = local_root
-        .lookup(dir_name)
-        .unwrap()
-        .directory()
-        .unwrap()
-        .open(DirectoryFallback::Disabled)
-        .await
-        .unwrap();
+    let dir = open_directory(&local_root, dir_name).await;
     let mut file = dir
         .lookup(file_name)
         .unwrap()
@@ -1125,37 +1080,276 @@ async fn merge_moved_file() {
     assert_eq!(file.read_to_end().await.unwrap(), file_content);
 }
 
+mod merge_concurrent_file_and_directory {
+    use super::*;
+
+    #[tokio::test]
+    async fn local_file_remote_directory() {
+        case(Case::LocalFileRemoteDirectory).await
+    }
+
+    #[tokio::test]
+    async fn local_directory_remote_file() {
+        case(Case::LocalDirectoryRemoteFile).await
+    }
+
+    enum Case {
+        LocalFileRemoteDirectory,
+        LocalDirectoryRemoteFile,
+    }
+
+    async fn case(case: Case) {
+        test_utils::init_log();
+
+        let (_base_dir, [branch_a, branch_b]) = setup().await;
+
+        let mut root_a = branch_a.open_or_create_root().await.unwrap();
+        create_file(&mut root_a, "config", b"...").await;
+
+        let mut root_b = branch_b.open_or_create_root().await.unwrap();
+        root_b.create_directory("config".to_owned()).await.unwrap();
+
+        let (branch_l, branch_r) = match case {
+            Case::LocalFileRemoteDirectory => (branch_a, branch_b),
+            Case::LocalDirectoryRemoteFile => (branch_b, branch_a),
+        };
+
+        let status = merge(&[&branch_l, &branch_r]).await.unwrap();
+        assert_matches!(status, MergeStatus::Conflict);
+
+        root_a.refresh().await.unwrap();
+        root_b.refresh().await.unwrap();
+
+        assert!(root_a.lookup("config").unwrap().is_file());
+        assert!(root_b.lookup("config").unwrap().is_directory());
+    }
+}
+
+#[tokio::test]
+async fn merge_file_over_outdated_directory() {
+    let (_base_dir, [branch_a, branch_b]) = setup().await;
+
+    // A: create the directory
+    let mut root_a = branch_a.open_or_create_root().await.unwrap();
+    root_a.create_directory("config".to_string()).await.unwrap();
+
+    // B: merge with A
+    merge(&[&branch_b, &branch_a]).await.unwrap();
+
+    // B: delete the directory and replace it with a file
+    let mut root_b = branch_b.open_or_create_root().await.unwrap();
+    let vv = root_b.lookup("config").unwrap().version_vector().clone();
+    root_b
+        .remove_entry("config", branch_b.id(), &vv)
+        .await
+        .unwrap();
+    root_b.create_file("config".to_string()).await.unwrap();
+
+    // A: merge with B
+    let status = merge(&[&branch_a, &branch_b]).await.unwrap();
+    assert_matches!(status, MergeStatus::Completed);
+
+    root_a.refresh().await.unwrap();
+    assert!(root_a.lookup("config").unwrap().is_file());
+}
+
+#[tokio::test]
+async fn merge_directory_over_outdated_file() {
+    test_utils::init_log();
+
+    let (_base_dir, [branch_a, branch_b]) = setup().await;
+
+    // A: create the file
+    let mut root_a = branch_a.open_or_create_root().await.unwrap();
+    root_a.create_file("config".to_string()).await.unwrap();
+
+    // B: merge with A
+    merge(&[&branch_b, &branch_a]).await.unwrap();
+
+    // B: delete the file and replace it with a directory
+    let mut root_b = branch_b.open_or_create_root().await.unwrap();
+    let vv = root_b.lookup("config").unwrap().version_vector().clone();
+    root_b
+        .remove_entry("config", branch_b.id(), &vv)
+        .await
+        .unwrap();
+    root_b.create_directory("config".to_string()).await.unwrap();
+
+    // A: merge with B
+    let status = merge(&[&branch_a, &branch_b]).await.unwrap();
+    assert_matches!(status, MergeStatus::Completed);
+
+    root_a.refresh().await.unwrap();
+    assert!(root_a.lookup("config").unwrap().is_directory());
+}
+
+// When merging concurrent file/directory and tombstone (that is, one branch updated the
+// file/directory and the other deleted it concurrently), the file/directory always wins.
+mod merge_concurrent_update_and_delete {
+    use super::*;
+
+    enum LocalAction {
+        Update,
+        Delete,
+    }
+
+    #[tokio::test]
+    #[instrument]
+    async fn local_file_remote_tombstone() {
+        case(EntryType::File, LocalAction::Update).await
+    }
+
+    #[tokio::test]
+    #[instrument]
+    async fn local_tombstone_remote_file() {
+        case(EntryType::File, LocalAction::Delete).await
+    }
+
+    #[tokio::test]
+    #[instrument]
+    async fn local_directory_remote_tombstone() {
+        case(EntryType::Directory, LocalAction::Update).await
+    }
+
+    #[tokio::test]
+    #[instrument]
+    async fn local_tombstone_remote_directory() {
+        case(EntryType::Directory, LocalAction::Delete).await
+    }
+
+    async fn case(content: EntryType, local: LocalAction) {
+        test_utils::init_log();
+
+        let (_base_dir, [branch_a, branch_b]) = setup().await;
+
+        // A: create file/directory
+        let mut root_a = branch_a.open_or_create_root().await.unwrap();
+        match content {
+            EntryType::File => {
+                create_file(&mut root_a, "entry", b"a v1").await;
+            }
+            EntryType::Directory => {
+                root_a.create_directory("entry".to_owned()).await.unwrap();
+            }
+        }
+
+        // B: merge with A
+        merge(&[&branch_b, &branch_a])
+            .instrument(tracing::info_span!("merge 1"))
+            .await
+            .unwrap();
+
+        // B: delete the file/directory
+        let mut root_b = branch_b.open_or_create_root().await.unwrap();
+        let entry_vv = root_b.lookup("entry").unwrap().version_vector().clone();
+        root_b
+            .remove_entry("entry", branch_b.id(), &entry_vv)
+            .await
+            .unwrap();
+
+        // A: update the file/directory concurrently
+        match content {
+            EntryType::File => {
+                update_file(&root_a, "entry", b"a v2", &branch_a).await;
+            }
+            EntryType::Directory => {
+                open_directory(&root_a, "entry")
+                    .await
+                    .create_file("file".to_owned())
+                    .await
+                    .unwrap();
+            }
+        }
+
+        let (branch_l, branch_r) = match local {
+            LocalAction::Update => (branch_a, branch_b),
+            LocalAction::Delete => (branch_b, branch_a),
+        };
+
+        let mut root_l = branch_l.open_or_create_root().await.unwrap();
+        let entry_vv_l_before = root_l.lookup("entry").unwrap().version_vector().clone();
+
+        let root_r = branch_r.open_or_create_root().await.unwrap();
+        let entry_vv_r_before = root_r.lookup("entry").unwrap().version_vector().clone();
+
+        // local: merge with remote - no conflict
+        let status = merge(&[&branch_l, &branch_r])
+            .instrument(tracing::info_span!("merge 2"))
+            .await
+            .unwrap();
+        assert_matches!(status, MergeStatus::Completed);
+
+        // local: the file/directory exists
+        root_l.refresh().await.unwrap();
+        let entry = root_l.lookup("entry").unwrap();
+        match content {
+            EntryType::File => assert_matches!(entry, EntryRef::File(_)),
+            EntryType::Directory => assert_matches!(entry, EntryRef::Directory(_)),
+        }
+
+        // local: the file/directory is happens-after both the local and remote pre-merge entry
+        let entry_vv_l_after = entry.version_vector();
+        assert_eq!(
+            entry_vv_l_after.partial_cmp(&entry_vv_l_before),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            entry_vv_l_after.partial_cmp(&entry_vv_r_before),
+            Some(Ordering::Greater)
+        );
+    }
+}
+
 // TODO: merge directory with missing blocks
 
-#[tokio::test(flavor = "multi_thread")]
+// Moving an entry created by another writer must not change the version of that writer in the
+// root version vector (a local operation must change only the version of the local writer).
+#[tokio::test]
+async fn move_entry_created_by_other_writer() {
+    let (_base_dir, [branch_a, branch_b]) = setup().await;
+
+    // A creates a file
+    let mut root_a = branch_a.open_or_create_root().await.unwrap();
+    drop(create_file(&mut root_a, "src", b"content").await);
+
+    // B merges it
+    merge(&[&branch_b, &branch_a]).await.unwrap();
+
+    let vv_a = branch_a.version_vector().await.unwrap();
+    let vv_b_before = branch_b.version_vector().await.unwrap();
+    assert_eq!(vv_b_before.get(branch_a.id()), vv_a.get(branch_a.id()));
+
+    // B moves (renames) it
+    let mut root_b = branch_b.open_or_create_root().await.unwrap();
+    let mut dst_dir = root_b.clone();
+    root_b.move_entry("src", &mut dst_dir, "dst").await.unwrap();
+
+    let vv_b_after = branch_b.version_vector().await.unwrap();
+
+    assert_eq!(
+        vv_b_after.get(branch_a.id()),
+        vv_b_before.get(branch_a.id()),
+        "B's version vector before move: {vv_b_before:?}, after: {vv_b_after:?}"
+    );
+}
+
+#[tokio::test]
 async fn remove_non_empty_subdirectory() {
     let (_base_dir, [branch0, branch1]) = setup().await;
 
     let mut local_root = branch0.open_or_create_root().await.unwrap();
-    let mut local_dir = local_root
-        .create_directory("dir0".into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    let mut local_dir = local_root.create_directory("dir0".into()).await.unwrap();
     create_file(&mut local_dir, "foo.txt", &[]).await;
     drop(local_dir);
 
-    local_root
-        .create_directory("dir1".into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    local_root.create_directory("dir1".into()).await.unwrap();
 
     let mut remote_root = branch1.open_or_create_root().await.unwrap();
-    let mut remote_dir = remote_root
-        .create_directory("dir0".into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    let mut remote_dir = remote_root.create_directory("dir0".into()).await.unwrap();
     create_file(&mut remote_dir, "bar.txt", &[]).await;
     drop(remote_dir);
 
-    remote_root
-        .create_directory("dir2".into(), rand::random(), &VersionVector::new())
-        .await
-        .unwrap();
+    remote_root.create_directory("dir2".into()).await.unwrap();
 
     let mut root = JointDirectory::new(Some(branch0.clone()), [local_root.clone(), remote_root]);
 
@@ -1168,6 +1362,117 @@ async fn remove_non_empty_subdirectory() {
     local_root.refresh().await.unwrap();
     assert_matches!(local_root.lookup("dir0"), Ok(EntryRef::Tombstone(_)));
     assert_matches!(local_root.lookup("dir1"), Ok(EntryRef::Directory(_)));
+}
+
+// Removing a remote entry before the merge must not prevent the other entries from being merged
+// later.
+#[tokio::test]
+async fn remove_remote_entry_then_merge() {
+    let (_base_dir, [local, remote]) = setup().await;
+
+    let mut remote_root = remote.open_or_create_root().await.unwrap();
+    create_file(&mut remote_root, "a.txt", b"a").await;
+    create_file(&mut remote_root, "b.txt", b"b").await;
+    remote_root.refresh().await.unwrap();
+
+    let local_root = local.open_or_create_root().await.unwrap();
+    JointDirectory::new(Some(local.clone()), [local_root, remote_root])
+        .remove_entry("b.txt")
+        .await
+        .unwrap();
+
+    assert_matches!(merge(&[&local, &remote]).await, Ok(MergeStatus::Completed));
+
+    let local_root = local.open_or_create_root().await.unwrap();
+    assert_matches!(local_root.lookup("a.txt"), Ok(EntryRef::File(_)));
+    assert_matches!(local_root.lookup("b.txt"), Ok(EntryRef::Tombstone(_)));
+}
+
+// Renaming a directory in one branch while concurrently modifying it in another branch must keep
+// both the renamed directory and the concurrently modified original one, each with its own content.
+//
+// FIXME: currently broken because moving an entry keeps its blob id, so the renamed directory
+// and the concurrently modified original end up sharing the same blob after the merge.
+#[ignore]
+#[tokio::test]
+async fn merge_renamed_directory_concurrent_with_update() {
+    let (_base_dir, [local, remote]) = setup().await;
+
+    let mut remote_root = remote.open_or_create_root().await.unwrap();
+    let mut remote_dir = remote_root.create_directory("d".into()).await.unwrap();
+    create_file(&mut remote_dir, "f1.txt", b"one").await;
+    merge(&[&local, &remote]).await.unwrap();
+
+    // Remote renames "d" to "a"
+    remote_root.refresh().await.unwrap();
+    let mut remote_root_dst = remote_root.clone();
+    remote_root
+        .move_entry("d", &mut remote_root_dst, "a")
+        .await
+        .unwrap();
+
+    // Local concurrently creates a file in "d"
+    let local_root = local.open_or_create_root().await.unwrap();
+    let mut local_dir = open_directory(&local_root, "d").await;
+    create_file(&mut local_dir, "f2.txt", b"two").await;
+
+    assert_matches!(merge(&[&local, &remote]).await, Ok(MergeStatus::Completed));
+
+    let local_root = local.open_or_create_root().await.unwrap();
+
+    let dir_a = open_directory(&local_root, "a").await;
+    assert_eq!(entry_names(&dir_a), ["f1.txt"]);
+
+    let dir_d = open_directory(&local_root, "d").await;
+    assert_eq!(entry_names(&dir_d), ["f1.txt", "f2.txt"]);
+}
+
+// Renaming a file in one branch while concurrently modifying it in another branch must keep both
+// the renamed file and the concurrently modified original one, each with its own content.
+//
+// FIXME: currently broken because moving an entry keeps its blob id, so the renamed file
+// and the concurrently modified original end up sharing the same blob after the merge.
+#[ignore]
+#[tokio::test]
+async fn merge_renamed_file_concurrent_with_update() {
+    let (_base_dir, [local, remote]) = setup().await;
+
+    let mut remote_root = remote.open_or_create_root().await.unwrap();
+    drop(create_file(&mut remote_root, "f.txt", b"one").await);
+    merge(&[&local, &remote]).await.unwrap();
+
+    // Remote renames "f.txt" to "a.txt"
+    remote_root.refresh().await.unwrap();
+    let mut remote_root_dst = remote_root.clone();
+    remote_root
+        .move_entry("f.txt", &mut remote_root_dst, "a.txt")
+        .await
+        .unwrap();
+
+    // Local concurrently modifies "f.txt"
+    let local_root = local.open_or_create_root().await.unwrap();
+    drop(update_file(&local_root, "f.txt", b"two", &local).await);
+
+    assert_matches!(merge(&[&local, &remote]).await, Ok(MergeStatus::Completed));
+
+    let local_root = local.open_or_create_root().await.unwrap();
+
+    assert_eq!(
+        open_file(&local_root, "a.txt")
+            .await
+            .read_to_end()
+            .await
+            .unwrap(),
+        b"one"
+    );
+    assert_eq!(
+        open_file(&local_root, "f.txt")
+            .await
+            .read_to_end()
+            .await
+            .unwrap(),
+        b"two"
+    );
 }
 
 async fn setup<const N: usize>() -> (TempDir, [Branch; N]) {
@@ -1219,6 +1524,7 @@ where
     assert_eq!(prev_i, count);
 }
 
+#[instrument(skip_all, fields(name = name, content.len = content.len()))]
 async fn create_file(parent: &mut Directory, name: &str, content: &[u8]) -> File {
     let mut file = parent.create_file(name.to_owned()).await.unwrap();
 
@@ -1230,6 +1536,10 @@ async fn create_file(parent: &mut Directory, name: &str, content: &[u8]) -> File
     file
 }
 
+#[instrument(
+    skip_all,
+    fields(name = name, content.len = content.len(), local_branch.id = ?local_branch.id())
+)]
 async fn update_file(
     parent: &Directory,
     name: &str,
@@ -1256,6 +1566,24 @@ async fn open_file(parent: &Directory, name: &str) -> File {
         .open()
         .await
         .unwrap()
+}
+
+async fn open_directory(parent: &Directory, name: &str) -> Directory {
+    parent
+        .lookup(name)
+        .unwrap()
+        .directory()
+        .unwrap()
+        .open(DirectoryFallback::Disabled)
+        .await
+        .unwrap()
+}
+
+fn entry_names(dir: &Directory) -> Vec<&str> {
+    dir.entries()
+        .filter(|entry| !matches!(entry, EntryRef::Tombstone(_)))
+        .map(|entry| entry.name())
+        .collect()
 }
 
 async fn read_version_vector(parent: &Directory, name: &str) -> VersionVector {

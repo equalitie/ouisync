@@ -46,7 +46,7 @@ static DUMP: LazyLock<dump::Directory> = LazyLock::new(|| {
 });
 
 /// Runs all tests on all db dumps.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn suite() {
     common::init_log();
 

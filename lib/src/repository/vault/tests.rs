@@ -26,7 +26,7 @@ use state_monitor::StateMonitor;
 use tempfile::TempDir;
 use test_strategy::proptest;
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn does_not_delete_old_snapshot_until_new_snapshot_is_complete() {
     let (_base_dir, vault, secrets) = setup().await;
 
@@ -259,7 +259,7 @@ async fn prune_snapshots_keep_missing_and_insert_missing() {
     assert_eq!(count_snapshots(&index, &remote_id).await, 1);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn block_ids_local() {
     let (_base_dir, vault, secrets) = setup().await;
 
@@ -284,7 +284,7 @@ async fn block_ids_local() {
     assert_eq!(actual, expected);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn block_ids_remote() {
     let (_base_dir, vault, secrets) = setup().await;
 
@@ -310,7 +310,7 @@ async fn block_ids_remote() {
     assert_eq!(actual, expected);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn block_ids_excludes_missing_blocks() {
     let (_base_dir, vault, secrets) = setup().await;
 
@@ -332,7 +332,7 @@ async fn block_ids_excludes_missing_blocks() {
     assert!(actual.is_empty());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn block_ids_excludes_blocks_from_incomplete_snapshots() {
     let (_base_dir, vault, secrets) = setup().await;
 
@@ -384,7 +384,7 @@ async fn block_ids_excludes_blocks_from_incomplete_snapshots() {
     assert!(actual.is_empty());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn block_ids_multiple_branches() {
     let (_base_dir, vault, secrets) = setup().await;
 
@@ -445,7 +445,7 @@ async fn block_ids_multiple_branches() {
     assert_eq!(actual, expected);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn block_ids_pagination() {
     let (_base_dir, vault, secrets) = setup().await;
 

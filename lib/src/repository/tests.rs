@@ -16,7 +16,7 @@ use tokio::{
 use tokio_stream::wrappers::ReadDirStream;
 use tracing::instrument;
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn root_directory_always_exists() {
     let (_base_dir, repo) = setup().await;
     let _ = repo.open_directory("/").await.unwrap();
@@ -36,7 +36,7 @@ async fn count_local_index_leaf_nodes(repo: &Repository) -> usize {
         .unwrap()
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn count_leaf_nodes_sanity_checks() {
     let (_base_dir, repo) = setup().await;
 
@@ -82,7 +82,7 @@ async fn count_leaf_nodes_sanity_checks() {
     .await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn merge_file() {
     let (_base_dir, repo) = setup().await;
 
@@ -115,7 +115,7 @@ async fn merge_file() {
     assert_eq!(content, b"hello");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn recreate_previously_deleted_file() {
     let (_base_dir, repo) = setup().await;
 
@@ -144,7 +144,7 @@ async fn recreate_previously_deleted_file() {
     assert_eq!(content, b"bar");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn recreate_previously_deleted_directory() {
     let (_base_dir, repo) = setup().await;
 
@@ -166,17 +166,16 @@ async fn recreate_previously_deleted_directory() {
 }
 
 // This one used to deadlock
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn concurrent_read_and_create_dir() {
     let (_base_dir, repo) = setup().await;
 
     let path = "/dir";
     let repo = Arc::new(repo);
 
-    // The deadlock here happened because the reader lock when opening the directory is
-    // acquired in the opposite order to the writer lock acqurired from flushing. I.e. the
-    // reader lock acquires `/` and then `/dir`, but flushing acquires `/dir` first and
-    // then `/`.
+    // The deadlock here happened because the reader lock when opening the directory is acquired in
+    // the opposite order to the writer lock acquired from flushing. I.e. the reader lock acquires
+    // `/` and then `/dir`, but flushing acquires `/dir` first and then `/`.
     let create_dir = scoped_task::spawn({
         let repo = repo.clone();
         async move {
@@ -202,7 +201,7 @@ async fn concurrent_read_and_create_dir() {
     open_dir.await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn concurrent_write_and_read_file() {
     let (_base_dir, repo) = setup().await;
     let repo = Arc::new(repo);
@@ -256,7 +255,7 @@ async fn concurrent_write_and_read_file() {
     read.await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn append_to_file() {
     let (_base_dir, repo) = setup().await;
 
@@ -278,7 +277,7 @@ async fn append_to_file() {
     assert_eq!(content, b"foobar");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_file_onto_non_existing_entry() {
     let (_base_dir, repo) = setup().await;
 
@@ -289,7 +288,7 @@ async fn move_file_onto_non_existing_entry() {
     assert_matches!(repo.open_file("dst.txt").await, Ok(_));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_file_onto_tombstone() {
     let (_base_dir, repo) = setup().await;
 
@@ -304,7 +303,7 @@ async fn move_file_onto_tombstone() {
     assert_matches!(repo.open_file("dst.txt").await, Ok(_));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_file_onto_existing_file() {
     let (_base_dir, repo) = setup().await;
 
@@ -326,7 +325,7 @@ async fn move_file_onto_existing_file() {
     assert_eq!(file.read_to_end().await.unwrap(), b"src");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_file_onto_existing_directory() {
     let (_base_dir, repo) = setup().await;
 
@@ -339,7 +338,7 @@ async fn move_file_onto_existing_directory() {
     )
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_directory_onto_non_existing_entry() {
     let (_base_dir, repo) = setup().await;
 
@@ -350,7 +349,7 @@ async fn move_directory_onto_non_existing_entry() {
     assert_matches!(repo.open_directory("dst").await, Ok(_));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_directory_onto_file_tombstone() {
     let (_base_dir, repo) = setup().await;
 
@@ -364,7 +363,7 @@ async fn move_directory_onto_file_tombstone() {
     assert_matches!(repo.open_directory("dst").await, Ok(_));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_directory_onto_directory_tombstone() {
     let (_base_dir, repo) = setup().await;
 
@@ -378,7 +377,7 @@ async fn move_directory_onto_directory_tombstone() {
     assert_matches!(repo.open_directory("dst").await, Ok(_));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_directory_onto_existing_empty_directory() {
     let (_base_dir, repo) = setup().await;
 
@@ -391,7 +390,7 @@ async fn move_directory_onto_existing_empty_directory() {
     assert_matches!(repo.open_directory("dst").await, Ok(_));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_directory_onto_existing_non_empty_directory() {
     let (_base_dir, repo) = setup().await;
 
@@ -406,7 +405,7 @@ async fn move_directory_onto_existing_non_empty_directory() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_directory_onto_existing_file() {
     let (_base_dir, repo) = setup().await;
 
@@ -416,7 +415,7 @@ async fn move_directory_onto_existing_file() {
     assert_matches!(repo.move_entry("src", "dst").await, Err(Error::EntryIsFile));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_file_into_non_existing_directory() {
     let (_base_dir, repo) = setup().await;
 
@@ -428,7 +427,7 @@ async fn move_file_into_non_existing_directory() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn remove_open_file() {
     let (_base_dir, repo) = setup().await;
 
@@ -438,7 +437,7 @@ async fn remove_open_file() {
     assert_matches!(repo.open_file("foo.txt").await, Err(Error::EntryNotFound));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_from_open_file() {
     let (_base_dir, repo) = setup().await;
 
@@ -450,7 +449,7 @@ async fn move_from_open_file() {
     assert_matches!(repo.open_file("dst.txt").await, Ok(_));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn move_onto_open_file() {
     let (_base_dir, repo) = setup().await;
 
@@ -473,7 +472,7 @@ async fn move_onto_open_file() {
 
 // TODO: test reading / writing file that's been removed / moved from / moved onto
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn blind_access_non_empty_repo() {
     test_utils::init_log();
 
@@ -539,7 +538,7 @@ async fn blind_access_non_empty_repo() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn blind_access_empty_repo() {
     test_utils::init_log();
 
@@ -569,7 +568,7 @@ async fn blind_access_empty_repo() {
     assert_matches!(repo.open_directory("/").await, Err(Error::PermissionDenied));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn read_access_same_replica() {
     test_utils::init_log();
 
@@ -626,7 +625,7 @@ async fn read_access_same_replica() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn read_access_different_replica() {
     test_utils::init_log();
 
@@ -659,7 +658,7 @@ async fn read_access_different_replica() {
     assert_eq!(content, b"hello world");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn truncate_forked_remote_file() {
     let (_base_dir, repo) = setup().await;
 
@@ -674,7 +673,7 @@ async fn truncate_forked_remote_file() {
     file.truncate(0).unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn version_vector_create_file() {
     let (_base_dir, repo) = setup().await;
     let local_branch = repo.local_branch().unwrap();
@@ -721,7 +720,7 @@ async fn version_vector_create_file() {
     assert!(file_vv_2 > file_vv_1);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn version_vector_deep_hierarchy() {
     let (_base_dir, repo) = setup().await;
     let local_branch = repo.local_branch().unwrap();
@@ -735,22 +734,24 @@ async fn version_vector_deep_hierarchy() {
         let dir = dirs
             .last_mut()
             .unwrap()
-            .create_directory(format!("dir-{i}"), rand::random(), &VersionVector::new())
+            .create_directory(format!("dir-{i}"))
             .await
             .unwrap();
         dirs.push(dir);
     }
 
-    // Each directory's local version is one less than its parent.
-    for (index, dir) in dirs.iter().skip(1).enumerate() {
+    // The first (root) directory gets version 1. Every next directory gets version of the root
+    // directory + 1 but this also updates version vectors of all its ancestors, so in the end all
+    // directories end up with the same version.
+    for dir in dirs {
         assert_eq!(
             dir.version_vector().await.unwrap(),
-            vv![local_id => (depth - index) as u64]
+            VersionVector::single(local_id, depth as u64 + 1)
         );
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn version_vector_recreate_deleted_file() {
     let (_base_dir, repo) = setup().await;
 
@@ -762,13 +763,16 @@ async fn version_vector_recreate_deleted_file() {
     repo.remove_entry("test.txt").await.unwrap();
 
     let file = repo.create_file("test.txt").await.unwrap();
+
+    // 1 for the root directory, 1 for creating the file, 1 for removing the file and 1 for
+    // re-creating the file.
     assert_eq!(
         file.version_vector().await.unwrap(),
-        vv![local_id => 3 /* = 1*create + 1*remove + 1*create again */]
+        VersionVector::single(local_id, 4)
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn version_vector_fork() {
     use tokio::time;
 
@@ -787,10 +791,7 @@ async fn version_vector_fork() {
 
     time::timeout(Duration::from_secs(5), async move {
         let mut remote_root = remote_branch.open_or_create_root().await.unwrap();
-        let mut remote_parent = remote_root
-            .create_directory("parent".into(), rand::random(), &VersionVector::new())
-            .await
-            .unwrap();
+        let mut remote_parent = remote_root.create_directory("parent".into()).await.unwrap();
         let mut file = create_file_in_directory(&mut remote_parent, "foo.txt", &[]).await;
 
         remote_parent.refresh().await.unwrap();
@@ -855,7 +856,7 @@ async fn version_vector_fork() {
     .unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn version_vector_empty_directory() {
     let (_base_dir, repo) = setup().await;
 
@@ -863,10 +864,15 @@ async fn version_vector_empty_directory() {
     let local_id = *local_branch.id();
 
     let dir = repo.create_directory("stuff").await.unwrap();
-    assert_eq!(dir.version_vector().await.unwrap(), vv![local_id => 1]);
+
+    // 1 for the root directory and 1 for the directory itself.
+    assert_eq!(
+        dir.version_vector().await.unwrap(),
+        VersionVector::single(local_id, 2)
+    );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn version_vector_moved_non_empty_directory() {
     let (_base_dir, repo) = setup().await;
 
@@ -900,7 +906,7 @@ async fn version_vector_moved_non_empty_directory() {
     assert!(vv_1 > vv_0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn version_vector_file_moved_over_tombstone() {
     let (_base_dir, repo) = setup().await;
 
@@ -913,9 +919,17 @@ async fn version_vector_file_moved_over_tombstone() {
     drop(file);
     repo.remove_entry("old.txt").await.unwrap();
 
-    // The tombstone's vv is the original vv incremented by 1.
-    let branch_id = *repo.local_branch().unwrap().id();
-    let vv_1 = vv_0.incremented(branch_id);
+    let vv_1 = repo
+        .local_branch()
+        .unwrap()
+        .open_root(DirectoryLocking::Enabled, DirectoryFallback::Disabled)
+        .await
+        .unwrap()
+        .lookup("old.txt")
+        .unwrap()
+        .version_vector()
+        .clone();
+    assert!(vv_1 > vv_0);
 
     repo.create_file("new.txt").await.unwrap();
     repo.move_entry("new.txt", "old.txt").await.unwrap();
@@ -934,7 +948,7 @@ async fn version_vector_file_moved_over_tombstone() {
     assert!(vv_2 > vv_1);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn file_conflict_modify_local() {
     let (_base_dir, repo) = setup().await;
 
@@ -949,18 +963,11 @@ async fn file_conflict_modify_local() {
 
     // Create two concurrent versions of the same file.
     let local_file = create_file_in_branch(&local_branch, "test.txt", b"local v1").await;
-
-    assert_eq!(
-        local_file.version_vector().await.unwrap(),
-        vv![local_id => 2]
-    );
+    let local_vv_0 = local_file.version_vector().await.unwrap();
     drop(local_file);
 
     let remote_file = create_file_in_branch(&remote_branch, "test.txt", b"remote v1").await;
-    assert_eq!(
-        remote_file.version_vector().await.unwrap(),
-        vv![remote_id => 2]
-    );
+    let remote_vv_0 = remote_file.version_vector().await.unwrap();
     drop(remote_file);
 
     // Modify the local version.
@@ -971,23 +978,17 @@ async fn file_conflict_modify_local() {
 
     let mut local_file = repo.open_file_version("test.txt", &local_id).await.unwrap();
     assert_eq!(local_file.read_to_end().await.unwrap(), b"local v2");
-    assert_eq!(
-        local_file.version_vector().await.unwrap(),
-        vv![local_id => 3]
-    );
+    assert!(local_file.version_vector().await.unwrap() > local_vv_0);
 
     let mut remote_file = repo
         .open_file_version("test.txt", &remote_id)
         .await
         .unwrap();
     assert_eq!(remote_file.read_to_end().await.unwrap(), b"remote v1");
-    assert_eq!(
-        remote_file.version_vector().await.unwrap(),
-        vv![remote_id => 2]
-    );
+    assert_eq!(remote_file.version_vector().await.unwrap(), remote_vv_0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn file_conflict_attempt_to_fork_and_modify_remote() {
     let (_base_dir, repo) = setup().await;
 
@@ -1014,7 +1015,7 @@ async fn file_conflict_attempt_to_fork_and_modify_remote() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn size() {
     let (_base_dir, repo) = setup().await;
     assert_eq!(repo.size().await.unwrap().to_bytes(), 0);
@@ -1039,7 +1040,7 @@ async fn size() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn access_mode() {
     let secret1 = SetLocalSecret::random();
     let secret2 = SetLocalSecret::random();
@@ -1148,7 +1149,7 @@ async fn access_mode() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn set_access_mode_is_idempotent() {
     test_utils::init_log();
 
@@ -1186,7 +1187,7 @@ async fn set_access_mode_is_idempotent() {
 
 // FIXME: This sometimes fails because of a bug in sqlx: https://github.com/launchbadge/sqlx/issues/3217
 #[ignore]
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn aux_db_files_are_deleted_on_close() {
     test_utils::init_log();
 
@@ -1201,7 +1202,7 @@ async fn aux_db_files_are_deleted_on_close() {
     assert_eq!(entries, [temp_dir.path().join(DEFAULT_REPO_NAME)]);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn export() {
     let (base_dir, src_repo) = setup().await;
 

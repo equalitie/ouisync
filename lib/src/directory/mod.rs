@@ -24,7 +24,7 @@ use crate::{
     debug::DebugPrinter,
     error::{Error, Result},
     file::File,
-    protocol::{Bump, Locator, RootNode, RootNodeFilter},
+    protocol::{Locator, RootNode, RootNodeFilter},
     store::{self, Changeset, ReadTransaction, WriteTransaction},
     version_vector::VersionVector,
 };
@@ -52,10 +52,8 @@ impl Directory {
     }
 
     /// Opens the root directory or creates it if it doesn't exists.
-    ///
-    /// See [`Self::create_directory`] for info about the `merge` parameter.
     #[instrument(skip(branch), fields(branch_id = ?branch.id()))]
-    pub(crate) async fn open_or_create_root(branch: Branch, merge: VersionVector) -> Result<Self> {
+    pub(crate) async fn open_or_create_root(branch: Branch, initial_version: u64) -> Result<Self> {
         let blob_id = BlobId::ROOT;
 
         let lock = branch.locker().read(blob_id).await;
@@ -77,25 +75,23 @@ impl Directory {
             Err(error) => return Err(error),
         };
 
-        let dir = if let Some(mut dir) = dir {
-            if !merge.is_empty() {
-                let bump = Bump::Merge(merge);
-                changeset.force_bump(true);
-                dir.bump(&mut tx, &mut changeset, bump).await?;
-                dir.commit(tx, changeset).await?;
-            }
-
+        let dir = if let Some(dir) = dir {
             dir
         } else {
-            let bump = if merge.is_empty() {
-                Bump::increment(*branch.id())
-            } else {
-                Bump::Merge(merge)
-            };
+            let branch_id = *branch.id();
 
             let mut dir = Self::create(lock, branch, blob_id, None);
             dir.save(&mut tx, &mut changeset, &Content::empty()).await?;
-            dir.bump(&mut tx, &mut changeset, bump).await?;
+
+            if initial_version > 0 {
+                dir.bump_self(
+                    &mut tx,
+                    &mut changeset,
+                    &VersionVector::single(branch_id, initial_version),
+                )
+                .await?;
+            }
+
             dir.commit(tx, changeset).await?;
             dir
         };
@@ -131,22 +127,21 @@ impl Directory {
 
         self.refresh_in(&mut tx).await?;
 
+        let bump = tx.version_vector_bump(self.branch().id()).await?;
+
         let blob_id = rand::random();
-        let version_vector = self
-            .content
-            .initial_version_vector(&name)
-            .incremented(*self.branch().id());
+        let version_vector = self.content.initial_version_vector(&name).merged(&bump);
         let data = EntryData::file(blob_id, version_vector);
         let parent = self.create_parent_context(name.clone());
 
         let mut file = File::create(self.branch().clone(), Locator::head(blob_id), parent);
         let mut content = self.content.clone();
 
-        let diff = content.insert(name, data)?;
+        content.insert(name, data)?;
 
         file.save(&mut tx, &mut changeset).await?;
         self.save(&mut tx, &mut changeset, &content).await?;
-        self.bump(&mut tx, &mut changeset, Bump::Add(diff)).await?;
+        self.bump_all(&mut tx, &mut changeset, &bump).await?;
         self.commit(tx, changeset).await?;
         self.finalize(content);
 
@@ -154,25 +149,9 @@ impl Directory {
     }
 
     /// Creates a new subdirectory of this directory.
-    ///
-    /// `blob_id` is the blob id of the directory to be created. It must be unique. The easiest way
-    /// to achieve it is to generate it randomly (it has enough bits for collisions to be
-    /// astronomically unlikely).
-    ///
-    /// The version vector of the created subdirectory depends on the `merge` parameter:
-    ///
-    /// - if it is empty, it's `old_vv` with the local version incremented,
-    /// - if it is non-empty, it's the `old_vv` merged with `merge`,
-    ///
-    /// where `old_vv` is the version vector of the existing entry or `VersionVector::new()` if not
-    /// such exists yet.
-    #[instrument(level = "trace", skip(self))]
-    pub(crate) async fn create_directory(
-        &mut self,
-        name: String,
-        blob_id: BlobId,
-        merge: &VersionVector,
-    ) -> Result<Self> {
+    #[instrument(skip(self))]
+    pub(crate) async fn create_directory(&mut self, name: String) -> Result<Self> {
+        let blob_id = rand::random();
         let lock = self
             .branch()
             .locker()
@@ -184,10 +163,13 @@ impl Directory {
 
         self.refresh_in(&mut tx).await?;
 
+        let bump = tx.version_vector_bump(self.branch().id()).await?;
+
         let (dir, content) = self
-            .create_directory_in(lock, &mut tx, &mut changeset, name, blob_id, merge)
+            .create_directory_in(lock, &mut tx, &mut changeset, name, blob_id, &bump)
             .await?;
 
+        self.bump_all(&mut tx, &mut changeset, &bump).await?;
         self.commit(tx, changeset).await?;
         self.finalize(content);
 
@@ -201,27 +183,22 @@ impl Directory {
         changeset: &mut Changeset,
         name: String,
         blob_id: BlobId,
-        merge: &VersionVector,
+        version_vector: &VersionVector,
     ) -> Result<(Self, Content)> {
-        let mut version_vector = self.content.initial_version_vector(&name);
-
-        if merge.is_empty() {
-            version_vector.increment(*self.branch().id())
-        } else {
-            version_vector.merge(merge)
-        }
-
+        let version_vector = self
+            .content
+            .initial_version_vector(&name)
+            .merged(version_vector);
         let data = EntryData::directory(blob_id, version_vector);
         let parent = self.create_parent_context(name.clone());
 
         let mut dir = Directory::create(lock, self.branch().clone(), blob_id, Some(parent));
         let mut content = self.content.clone();
 
-        let diff = content.insert(name, data)?;
+        content.insert(name, data)?;
 
         dir.save(tx, changeset, &Content::empty()).await?;
         self.save(tx, changeset, &content).await?;
-        self.bump(tx, changeset, Bump::Add(diff)).await?;
 
         Ok((dir, content))
     }
@@ -239,7 +216,7 @@ impl Directory {
     /// directory, it needs to be empty or a `DirectoryNotEmpty` error is returned.
     ///
     /// `branch_id` and `version_vector` specify the entry to be removed. This makes it possible to
-    /// remove entries from remote branches as well.
+    /// remove entries from remote branches.
     ///
     /// In most cases the removal is implemented by inserting a "tombstone" in place of the entry.
     /// One exception is when removing a remote entry which also has a concurrent local version. In
@@ -250,14 +227,23 @@ impl Directory {
         &mut self,
         name: &str,
         branch_id: &PublicKey,
-        version_vector: VersionVector,
+        version_vector: &VersionVector,
     ) -> Result<()> {
         let mut tx = self.branch().store().begin_write().await?;
         let mut changeset = Changeset::new();
 
+        self.refresh_in(&mut tx).await?;
+
         // If we are removing a directory, ensure it's empty (recursive removal can still be
         // implemented at the upper layers).
         self.check_directory_empty(&mut tx, name).await?;
+
+        // Note the ancestors are bumped only with the local version. The tombstone also merges the
+        // version vector of the removed entry (so it's happens-after it) but that must not leak
+        // into the ancestors because it might come from a remote branch that hasn't been fully
+        // merged yet.
+        let bump = tx.version_vector_bump(self.branch().id()).await?;
+        self.bump_all(&mut tx, &mut changeset, &bump).await?;
 
         let content = self
             .begin_remove_entry(
@@ -266,6 +252,7 @@ impl Directory {
                 name,
                 branch_id,
                 version_vector,
+                &bump,
                 TombstoneCause::Removed,
             )
             .await?;
@@ -277,9 +264,14 @@ impl Directory {
     }
 
     /// Creates a tombstone for entry with the given name. If the entry exists, this effectively
-    /// removes it. If it doesn't exist, it still creates the tombstone. This method is meant to be
-    /// used for merging removed entries from other branches. For removing entries locally, use
-    /// [`Self::remove_entry`] instead.
+    /// removes it. If it doesn't exist, it still creates the tombstone.
+    ///
+    /// If `tombstone` is happens-before the existing entry (if any), this operation has no effect
+    /// but it's not an error.
+    ///
+    /// This method is meant to be used during the merge algorithm which is why it *doesn't* bump
+    /// the version vector of this directory (or any of its ancestors). For removing entries
+    /// locally, use [`Self::remove_entry`] instead.
     #[instrument()]
     pub(crate) async fn create_tombstone(
         &mut self,
@@ -289,26 +281,21 @@ impl Directory {
         let mut tx = self.branch().store().begin_write().await?;
         let mut changeset = Changeset::new();
 
-        match self.lookup(name) {
-            Ok(EntryRef::File(_) | EntryRef::Directory(_)) | Err(Error::EntryNotFound) => (),
-            Ok(EntryRef::Tombstone(old_entry)) => {
-                // Attempt to replace a tombstone with another tombstone whose version vector is
-                // the same or lower is a no-op.
-                if &tombstone.version_vector <= old_entry.version_vector() {
-                    return Ok(());
-                }
-            }
-            Err(e) => return Err(e),
-        }
+        self.refresh_in(&mut tx).await?;
 
-        let content = self
+        let content = match self
             .begin_insert_entry(
                 &mut tx,
                 &mut changeset,
                 name.to_owned(),
                 EntryData::Tombstone(tombstone),
             )
-            .await?;
+            .await
+        {
+            Ok(content) => content,
+            Err(Error::EntryExists) => return Ok(()),
+            Err(error) => return Err(error),
+        };
 
         self.commit(tx, changeset).await?;
         self.finalize(content);
@@ -321,14 +308,12 @@ impl Directory {
     /// It adds a tombstone to where the entry is being moved from and creates a new entry at the
     /// destination.
     ///
-    /// Note on why we're passing the `src_data` to the function instead of just looking it up
-    /// using `src_name`: it's because the version vector inside of the `src_data` is expected to
-    /// be the one the caller of this function is trying to move. It could, in theory, happen that
-    /// the source entry has been modified between when the caller obtained the entry and when we
-    /// would do the lookup.
-    ///
-    /// Thus using the "caller provided" version vector, we ensure that we don't accidentally
-    /// delete data.
+    /// If an entry already exists at the destination, it's replaced, following the semantics of
+    /// POSIX `rename`: a file (or a tombstone) can be replaced by a file and an empty directory (or
+    /// a tombstone) can be replaced by a directory. Otherwise an error is returned
+    /// (`EntryIsDirectory`, `EntryIsFile` or `DirectoryNotEmpty`). Note the destination is looked
+    /// up inside the same transaction as the move, so whatever is at the destination at the time
+    /// of the move gets replaced.
     ///
     /// To move an entry within the same directory, clone `self` and pass it as `dst_dir`.
     ///
@@ -337,52 +322,78 @@ impl Directory {
     /// This function is atomic and thus cancel safe. Either the entry is both removed from the src
     /// directory and inserted into the dst directory or, in case of error or cancellation, none of
     /// those operations happen.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `self` and `dst_dir` are from different branches.
     pub(crate) async fn move_entry(
         &mut self,
         src_name: &str,
-        src_data: EntryData,
         dst_dir: &mut Directory,
         dst_name: &str,
-        dst_vv: VersionVector,
     ) -> Result<()> {
-        let mut dst_data = src_data;
-        let src_vv = mem::replace(dst_data.version_vector_mut(), dst_vv);
+        assert_eq!(
+            self.branch().id(),
+            dst_dir.branch().id(),
+            "can't move entry between branches"
+        );
 
         let mut tx = self.branch().store().begin_write().await?;
 
+        let src_dir = self;
+
+        src_dir.refresh_in(&mut tx).await?;
+        dst_dir.refresh_in(&mut tx).await?;
+
+        let bump = tx.version_vector_bump(src_dir.branch().id()).await?;
+
+        let mut data = src_dir.lookup(src_name)?.clone_data();
+
+        let dst_vv = dst_dir
+            .replaced_version_vector(&mut tx, &data, dst_name)
+            .await?
+            .merged(&bump);
+        let src_vv = mem::replace(data.version_vector_mut(), dst_vv);
+
         let mut changeset = Changeset::new();
         let dst_content = dst_dir
-            .begin_insert_entry(&mut tx, &mut changeset, dst_name.to_owned(), dst_data)
+            .begin_insert_entry(&mut tx, &mut changeset, dst_name.to_owned(), data)
             .await?;
+        dst_dir.bump_all(&mut tx, &mut changeset, &bump).await?;
 
-        // TODO: Handle the case when `self` == `dst_dir` separately (call `refresh` and `save`
-        // only once) to avoid having to apply the changeset here.
         changeset
             .apply(
                 &mut tx,
-                self.branch().id(),
-                self.branch()
+                src_dir.branch().id(),
+                src_dir
+                    .branch()
                     .keys()
                     .write()
                     .ok_or(Error::PermissionDenied)?,
             )
             .await?;
 
-        let branch_id = *self.branch().id();
+        src_dir.refresh_in(&mut tx).await?;
+
         let mut changeset = Changeset::new();
-        let src_content = self
+        let branch_id = *src_dir.branch().id();
+        let src_content = src_dir
             .begin_remove_entry(
                 &mut tx,
                 &mut changeset,
                 src_name,
                 &branch_id,
-                src_vv,
+                &src_vv,
+                &bump,
                 TombstoneCause::Moved,
             )
             .await?;
 
-        self.commit(tx, changeset).await?;
-        self.finalize(src_content);
+        src_dir.bump_all(&mut tx, &mut changeset, &bump).await?;
+
+        src_dir.commit(tx, changeset).await?;
+
+        src_dir.finalize(src_content);
         dst_dir.finalize(dst_content);
 
         Ok(())
@@ -393,6 +404,10 @@ impl Directory {
     /// exists, it only updates it's version vector and possibly blob_id.
     ///
     /// Note this implicitly forks all the ancestor directories first.
+    ///
+    /// Note this method *doesn't* bump the version vector of this directory (or any of its
+    /// ancestors) because it's only meant to be used for merging or to prepare remote entries for
+    /// local mutations.
     #[instrument(name = "fork directory", skip_all)]
     #[async_recursion]
     pub(crate) async fn fork(&self, dst_branch: &Branch) -> Result<Directory> {
@@ -400,39 +415,46 @@ impl Directory {
             return Ok(self.clone());
         }
 
-        // Because we are transferring only the directory but not its content, we reflect that
-        // by setting its version vector to what the version vector of the source directory was
-        // at the time it was initially created.
-        let (parent, current_vv, initial_vv) = self.prepare_fork().await?;
+        let (parent, src_vv) = self.prepare_fork().await?;
 
         if let Some((parent_dir, entry_name)) = parent {
             let mut parent_dir = parent_dir.fork(dst_branch).await?;
             let blob_id = *self.blob_id();
 
-            parent_dir
-                .fork_into(entry_name, blob_id, current_vv, initial_vv)
-                .await
+            parent_dir.fork_into(entry_name, blob_id, src_vv).await
         } else {
-            Self::open_or_create_root(dst_branch.clone(), initial_vv).await
+            Self::open_or_create_root(dst_branch.clone(), 0).await
         }
+    }
+
+    /// Finalize merge into this directory by updating its version vector.
+    ///
+    /// Note this method bumps the version vector of this directory but not of any of its ancestors
+    /// because it's only meant to be used for merging.
+    pub(crate) async fn finalize_merge(&mut self, bump: &VersionVector) -> Result<()> {
+        let mut tx = self.branch().store().begin_write().await?;
+        let mut changeset = Changeset::new();
+
+        self.refresh_in(&mut tx).await?;
+        self.bump_self(&mut tx, &mut changeset, bump).await?;
+        self.commit(tx, changeset).await?;
+
+        Ok(())
     }
 
     /// Prepares information needed to fork this directory.
     ///
-    /// Returns the parent directory and entry name (unless root) and the current and initial
-    /// version vectors of this directory (initial version vector is the version vector this
-    /// directory had when it was initially created).
-    async fn prepare_fork(&self) -> Result<(Option<(Self, &str)>, VersionVector, VersionVector)> {
-        // Running this in a read transaction to make sure the version vector of this directory
-        // and the version vectors of its entries are in sync.
+    /// Returns the parent directory and entry name (unless root) and the current version vector of
+    /// this directory
+    async fn prepare_fork(&self) -> Result<(Option<(Self, &str)>, VersionVector)> {
         let mut tx = self.branch().store().begin_read().await?;
 
-        let (parent, current_vv) = if let Some(parent) = &self.parent {
+        if let Some(parent) = &self.parent {
             let parent_dir = parent.open_in(&mut tx, self.branch().clone()).await?;
             let entry_name = parent.entry_name();
             let current_vv = parent_dir.lookup(entry_name)?.version_vector().clone();
 
-            (Some((parent_dir, entry_name)), current_vv)
+            Ok((Some((parent_dir, entry_name)), current_vv))
         } else {
             let current_vv = tx
                 .load_latest_approved_root_node(self.branch().id(), RootNodeFilter::Any)
@@ -440,18 +462,8 @@ impl Directory {
                 .proof
                 .into_version_vector();
 
-            (None, current_vv)
-        };
-
-        let (_, content) = self.load(&mut tx, DirectoryFallback::Disabled).await?;
-
-        let entries_vv = content
-            .iter()
-            .map(|(_, entry)| entry.version_vector())
-            .sum();
-        let initial_vv = current_vv.saturating_sub(&entries_vv);
-
-        Ok((parent, current_vv, initial_vv))
+            Ok((None, current_vv))
+        }
     }
 
     /// Forks a directory from a remote branch into the subdirectory at `name` in this directory.
@@ -459,20 +471,19 @@ impl Directory {
         &mut self,
         name: &str,
         src_blob_id: BlobId,
-        src_current_vv: VersionVector,
-        src_initial_vv: VersionVector,
+        src_vv: VersionVector,
     ) -> Result<Self> {
         let new_lock = self.branch().locker().read(src_blob_id).await;
-        let (mut tx, old_lock, old_vv) = self.begin_fork(name).await?;
+        let (mut tx, old_lock, old_vv) = self.begin_fork(name, &src_vv).await?;
         let mut changeset = Changeset::new();
 
         let (dir, content) = if let Some(old_lock) = old_lock {
             // Select which blob_id to use for the forked directory.
-            let new_lock = match src_current_vv.partial_cmp(&old_vv) {
+            let new_lock = match src_vv.partial_cmp(&old_vv) {
                 Some(Ordering::Greater) => new_lock,
                 Some(Ordering::Less) => old_lock.clone(),
                 Some(Ordering::Equal) | None => {
-                    // Break ties by arbitrarily taking the greater on. This assures that every
+                    // Break ties by arbitrarily taking the greater one. This assures that every
                     // replica picks the same blob_id.
                     if new_lock.blob_id() > old_lock.blob_id() {
                         new_lock
@@ -482,15 +493,8 @@ impl Directory {
                 }
             };
 
-            self.fork_update(
-                &mut tx,
-                &mut changeset,
-                name,
-                old_lock,
-                new_lock,
-                src_initial_vv,
-            )
-            .await?
+            self.fork_update(&mut tx, &mut changeset, name, old_lock, new_lock)
+                .await?
         } else {
             self.create_directory_in(
                 new_lock,
@@ -498,7 +502,7 @@ impl Directory {
                 &mut changeset,
                 name.to_owned(),
                 src_blob_id,
-                &src_initial_vv,
+                &old_vv,
             )
             .await?
         };
@@ -515,6 +519,7 @@ impl Directory {
     async fn begin_fork(
         &mut self,
         name: &str,
+        src_vv: &VersionVector,
     ) -> Result<(WriteTransaction, Option<ReadLock>, VersionVector)> {
         let mut old_blob_id = match self.lookup(name) {
             Ok(EntryRef::Directory(entry)) => Some(*entry.blob_id()),
@@ -550,7 +555,13 @@ impl Directory {
                     old_blob_id = None;
                     continue;
                 }
-                (Ok(EntryRef::File(_)), _) => return Err(Error::EntryIsFile),
+                // Forking directory over outdated file replaces the file. The forked directory
+                // is created with the file's version vector.
+                (Ok(EntryRef::File(entry)), None) if src_vv > entry.version_vector() => {
+                    return Ok((tx, None, entry.version_vector().clone()));
+                }
+                // Can't fork directory over concurrent or newer file
+                (Ok(EntryRef::File(_)), _) => return Err(Error::EntryExists),
                 (Err(error), _) => return Err(error),
             }
         }
@@ -568,7 +579,6 @@ impl Directory {
         name: &str,
         old_lock: ReadLock,
         new_lock: ReadLock,
-        initial_vv: VersionVector,
     ) -> Result<(Self, Content)> {
         let old_blob_id = *old_lock.blob_id();
         let new_blob_id = *new_lock.blob_id();
@@ -592,9 +602,6 @@ impl Directory {
             Some(EntryData::File(_) | EntryData::Tombstone(_)) | None => unreachable!(),
         };
 
-        let bump = Bump::Merge(initial_vv);
-        let diff = bump.apply(&mut entry.version_vector);
-
         // Change the blob id
         if new_blob_id != entry.blob_id {
             // Replace and remove the old blob.
@@ -603,10 +610,10 @@ impl Directory {
             // removed by the garbage collector, but doing it this way improves merge performance:
             //
             // This way, when merging two branches, A and B, where A is happens-after B, both
-            // branches become identical (same vv, same hash) right after the merge. If we
-            // delegated the removal to the gc, they would not be immediatelly identical - because
-            // the orphaned blob would exist in one but not the other - and would only become so
-            // after the gc run. This avoids some unnecessary mesage exchanges during syncing.
+            // branches become identical (same vv, same hash) right after the merge. If we delegated
+            // the removal to the gc, they would not be immediately identical - because the orphaned
+            // blob would exist in one but not the other - and would only become so after the gc
+            // run. This avoids some unnecessary message exchanges during syncing.
             mem::replace(
                 &mut dir.blob,
                 Blob::create(self.branch().clone(), new_blob_id),
@@ -622,7 +629,6 @@ impl Directory {
         }
 
         self.save(tx, changeset, &self_content).await?;
-        self.bump(tx, changeset, Bump::Add(diff)).await?;
 
         Ok((dir, self_content))
     }
@@ -633,10 +639,6 @@ impl Directory {
         } else {
             Ok(None)
         }
-    }
-
-    pub(crate) fn is_root(&self) -> bool {
-        self.parent.is_none()
     }
 
     async fn open_in(
@@ -719,8 +721,8 @@ impl Directory {
                     match file {
                         Ok(mut file) => {
                             let mut buf = [0; 32];
-                            let lenght_result = file.read(&mut buf).await;
-                            match lenght_result {
+                            let length_result = file.read(&mut buf).await;
+                            match length_result {
                                 Ok(length) => {
                                     let file_len = file.len();
                                     let ellipsis = if file_len > length as u64 { ".." } else { "" };
@@ -791,37 +793,68 @@ impl Directory {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn begin_remove_entry(
         &mut self,
         tx: &mut ReadTransaction,
         changeset: &mut Changeset,
         name: &str,
         branch_id: &PublicKey,
-        version_vector: VersionVector,
+        old_vv: &VersionVector,
+        bump: &VersionVector,
         cause: TombstoneCause,
     ) -> Result<Content> {
-        let mut new_data = match self.lookup(name) {
+        let new_data = match self.lookup(name) {
+            // Removing a remote entry which has a concurrent local version. Keep the local version
+            // but make it happens-after the removed one.
             Ok(old_entry)
                 if branch_id != self.branch().id()
-                    && old_entry
-                        .version_vector()
-                        .partial_cmp(&version_vector)
-                        .is_none() =>
+                    && old_entry.version_vector().partial_cmp(old_vv).is_none() =>
             {
                 let mut new_data = old_entry.clone_data();
-                new_data.version_vector_mut().merge(&version_vector);
+                new_data.version_vector_mut().merge(old_vv);
+                new_data.version_vector_mut().merge(bump);
                 new_data
             }
             Ok(_) | Err(Error::EntryNotFound) => {
-                EntryData::Tombstone(EntryTombstoneData::new(cause, version_vector))
+                EntryData::Tombstone(EntryTombstoneData::new(cause, old_vv.clone().merged(bump)))
             }
             Err(error) => return Err(error),
         };
 
-        new_data.version_vector_mut().increment(*self.branch().id());
-
         self.begin_insert_entry(tx, changeset, name.to_owned(), new_data)
             .await
+    }
+
+    /// Checks whether the entry at `name` can be replaced by `new_data` (following the semantics of
+    /// POSIX `rename`) and returns its version vector (or empty version vector if there is no entry
+    /// at `name`).
+    async fn replaced_version_vector(
+        &self,
+        tx: &mut ReadTransaction,
+        new_data: &EntryData,
+        name: &str,
+    ) -> Result<VersionVector> {
+        let old_vv = match (new_data, self.lookup(name)) {
+            (EntryData::Tombstone(_), _) => return Err(Error::EntryNotFound),
+            (_, Ok(EntryRef::Tombstone(old_entry))) => old_entry.version_vector().clone(),
+            (_, Err(Error::EntryNotFound)) => VersionVector::new(),
+            (_, Err(error)) => return Err(error),
+            (EntryData::File(_), Ok(EntryRef::File(old_entry))) => {
+                old_entry.version_vector().clone()
+            }
+            (EntryData::Directory(_), Ok(EntryRef::Directory(old_entry))) => {
+                let old_vv = old_entry.version_vector().clone();
+                self.check_directory_empty(tx, name).await?;
+                old_vv
+            }
+            (EntryData::File(_), Ok(EntryRef::Directory(_))) => {
+                return Err(Error::EntryIsDirectory);
+            }
+            (EntryData::Directory(_), Ok(EntryRef::File(_))) => return Err(Error::EntryIsFile),
+        };
+
+        Ok(old_vv)
     }
 
     async fn check_directory_empty(&self, tx: &mut ReadTransaction, name: &str) -> Result<()> {
@@ -850,12 +883,9 @@ impl Directory {
         name: String,
         data: EntryData,
     ) -> Result<Content> {
-        self.refresh_in(tx).await?;
-
         let mut content = self.content.clone();
-        let diff = content.insert(name, data)?;
+        content.insert(name, data)?;
         self.save(tx, changeset, &content).await?;
-        self.bump(tx, changeset, Bump::Add(diff)).await?;
 
         Ok(content)
     }
@@ -895,28 +925,75 @@ impl Directory {
         Ok(())
     }
 
-    /// Atomically commits the transaction and sends notification event.
-    async fn commit(&mut self, tx: WriteTransaction, changeset: Changeset) -> Result<()> {
-        commit(tx, changeset, self.branch()).await
+    /// Atomically apply the changeset, commit the transaction and send a notification event.
+    async fn commit(&mut self, mut tx: WriteTransaction, changeset: Changeset) -> Result<()> {
+        let changed = changeset
+            .apply(
+                &mut tx,
+                self.branch().id(),
+                self.branch()
+                    .keys()
+                    .write()
+                    .ok_or(Error::PermissionDenied)?,
+            )
+            .await?;
+
+        if !changed {
+            return Ok(());
+        }
+
+        let event_tx = self.branch().notify();
+        tx.commit_and_then(move || event_tx.send()).await?;
+
+        Ok(())
     }
 
-    /// Updates the version vectors of this directory and all its ancestors.
-    #[async_recursion]
-    async fn bump(
+    /// Updates the version vector of this directory but not its ancestors.
+    async fn bump_self(
         &mut self,
         tx: &mut ReadTransaction,
         changeset: &mut Changeset,
-        bump: Bump,
+        bump: &VersionVector,
     ) -> Result<()> {
-        // Update the version vector of this directory and all it's ancestors
-        if let Some(parent) = self.parent.as_mut() {
-            parent
-                .bump(tx, changeset, self.blob.branch().clone(), bump)
-                .await
-        } else {
-            changeset.bump(bump);
-            Ok(())
+        if bump.is_empty() {
+            return Ok(());
         }
+
+        if let Some(parent) = &self.parent {
+            let mut parent_dir = parent.open_in(tx, self.branch().clone()).await?;
+            let mut content = parent_dir.content.clone();
+            content.bump(parent.entry_name(), bump)?;
+            parent_dir.save(tx, changeset, &content).await?;
+        } else {
+            changeset.bump(bump.clone())
+        }
+
+        Ok(())
+    }
+
+    /// Updates the version vectors of this directory and all its ancestors.
+    pub(crate) async fn bump_all(
+        &mut self,
+        tx: &mut ReadTransaction,
+        changeset: &mut Changeset,
+        bump: &VersionVector,
+    ) -> Result<()> {
+        if bump.is_empty() {
+            return Ok(());
+        }
+
+        self.bump_self(tx, changeset, bump).await?;
+
+        let mut curr = None;
+        let mut curr_ref = self;
+
+        while let Some(parent) = &curr_ref.parent {
+            let next = parent.open_in(tx, curr_ref.branch().clone()).await?;
+            curr_ref = curr.insert(next);
+            curr_ref.bump_self(tx, changeset, bump).await?;
+        }
+
+        Ok(())
     }
 
     /// Finalize pending modifications. Call this only after the db transaction has been committed.
@@ -956,18 +1033,10 @@ pub(crate) enum DirectoryLocking {
     Disabled,
 }
 
-/// Update the root version vector of the given branch by merging it with `merge`.
-/// If `merge` is less that or equal to the current root version vector, this is s no-op.
-#[instrument(skip(branch), fields(writer_id = ?branch.id()))]
-pub(crate) async fn bump_root(branch: &Branch, merge: VersionVector) -> Result<()> {
-    let tx = branch.store().begin_write().await?;
-    let mut changeset = Changeset::new();
-    changeset.force_bump(true);
-    changeset.bump(Bump::Merge(merge));
-    commit(tx, changeset, branch).await
-}
-
-// Load directory content. On missing block, fallback to previous snapshot (if any).
+// Loads a directory. Returns the directory content and the directory blob.
+//
+// On missing block(s), if `fallback` is `Enabled`, falls back to previous snapshot (if any).
+// Otherwise returns `BlockNotFound`.
 async fn load(
     tx: &mut ReadTransaction,
     branch: Branch,
@@ -1009,24 +1078,4 @@ async fn load_at(
     let content = Content::deserialize(&buffer)?;
 
     Ok((blob, content))
-}
-
-/// Apply the changeset, commit the transaction and send a notification event.
-async fn commit(mut tx: WriteTransaction, changeset: Changeset, branch: &Branch) -> Result<()> {
-    let changed = changeset
-        .apply(
-            &mut tx,
-            branch.id(),
-            branch.keys().write().ok_or(Error::PermissionDenied)?,
-        )
-        .await?;
-
-    if !changed {
-        return Ok(());
-    }
-
-    let event_tx = branch.notify();
-    tx.commit_and_then(move || event_tx.send()).await?;
-
-    Ok(())
 }
