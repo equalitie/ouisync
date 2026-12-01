@@ -243,6 +243,12 @@ impl File {
     /// Forks this file into the given branch. Ensure all its ancestor directories exist and live
     /// in the branch as well. Should be called before any mutable operation.
     pub async fn fork(&mut self, dst_branch: Branch) -> Result<()> {
+        // Don't fork a file opened at a joint snapshot: its content may be outdated (see
+        // `blob::fork`).
+        if self.branch().is_pinned() {
+            return Err(Error::PermissionDenied);
+        }
+
         if self.branch().id() == dst_branch.id() {
             // File already lives in the local branch. We assume the ancestor directories have been
             // already created as well so there is nothing else to do.

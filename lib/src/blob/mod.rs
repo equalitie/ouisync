@@ -19,7 +19,7 @@ use crate::{
     },
     error::{Error, Result},
     protocol::{
-        BLOCK_SIZE, Block, BlockContent, BlockId, BlockNonce, Locator, RootNode, RootNodeFilter,
+        BLOCK_SIZE, Block, BlockContent, BlockId, BlockNonce, Locator, RootNode,
         SingleBlockPresence,
     },
     store::{self, Changeset, ReadTransaction},
@@ -61,9 +61,7 @@ pub(crate) struct Blob {
 impl Blob {
     /// Opens an existing blob.
     pub async fn open(tx: &mut ReadTransaction, branch: Branch, id: BlobId) -> Result<Self> {
-        let root_node = tx
-            .load_latest_approved_root_node(branch.id(), RootNodeFilter::Any)
-            .await?;
+        let root_node = branch.root_node(tx).await?;
         Self::open_at(tx, &root_node, branch, id).await
     }
 
@@ -206,9 +204,7 @@ impl Blob {
 
     #[cfg(test)]
     pub async fn read_all(&mut self, tx: &mut ReadTransaction, buffer: &mut [u8]) -> Result<usize> {
-        let root_node = tx
-            .load_latest_approved_root_node(self.branch.id(), RootNodeFilter::Any)
-            .await?;
+        let root_node = self.branch.root_node(tx).await?;
         self.read_all_at(tx, &root_node, buffer).await
     }
 
@@ -243,9 +239,7 @@ impl Blob {
     /// in a `Vec`.
     #[cfg(test)]
     pub async fn read_to_end(&mut self, tx: &mut ReadTransaction) -> Result<Vec<u8>> {
-        let root_node = tx
-            .load_latest_approved_root_node(self.branch.id(), RootNodeFilter::Any)
-            .await?;
+        let root_node = self.branch.root_node(tx).await?;
         self.read_to_end_at(tx, &root_node).await
     }
 
@@ -347,9 +341,7 @@ impl Blob {
 
     /// Load the current block into the cache.
     pub async fn warmup(&mut self, tx: &mut ReadTransaction) -> Result<()> {
-        let root_node = tx
-            .load_latest_approved_root_node(self.branch.id(), RootNodeFilter::Any)
-            .await?;
+        let root_node = self.branch.root_node(tx).await?;
         self.warmup_at(tx, &root_node).await?;
 
         Ok(())
@@ -459,9 +451,7 @@ impl Blob {
         let block = match self.cache.entry(number) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                let root_node = tx
-                    .load_latest_approved_root_node(self.branch.id(), RootNodeFilter::Any)
-                    .await?;
+                let root_node = self.branch.root_node(tx).await?;
                 let locator = Locator::head(self.id).nth(number);
                 let (_, content) =
                     read_block(tx, &root_node, &locator, self.branch.keys().read()).await?;
@@ -490,9 +480,7 @@ impl Blob {
             block.dirty = true;
         } else {
             let locator = Locator::head(self.id);
-            let root_node = tx
-                .load_latest_approved_root_node(self.branch.id(), RootNodeFilter::Any)
-                .await?;
+            let root_node = self.branch.root_node(tx).await?;
             let (_, mut content) =
                 read_block(tx, &root_node, &locator, self.branch.keys().read()).await?;
             content.write_u64(0, self.len_modified);
@@ -579,6 +567,12 @@ impl From<BlockContent> for CachedBlock {
 /// NOTE: This function is not atomic. However, it is idempotent, so in case it's interrupted, it
 /// can be safely retried.
 pub(crate) async fn fork(blob_id: BlobId, src_branch: &Branch, dst_branch: &Branch) -> Result<()> {
+    // Don't fork from a pinned branch: its content may be outdated, and basing a new version on it
+    // could revert newer changes.
+    if src_branch.is_pinned() {
+        return Err(Error::PermissionDenied);
+    }
+
     // If the blob is already forked, do nothing but still return Ok to maintain idempotency.
     if src_branch.id() == dst_branch.id() {
         return Ok(());
@@ -596,9 +590,7 @@ pub(crate) async fn fork(blob_id: BlobId, src_branch: &Branch, dst_branch: &Bran
 
     let end = {
         let mut tx = src_branch.store().begin_read().await?;
-        let root_node = tx
-            .load_latest_approved_root_node(src_branch.id(), RootNodeFilter::Any)
-            .await?;
+        let root_node = src_branch.root_node(&mut tx).await?;
         load_block_count_hint(&mut tx, &root_node, blob_id, src_branch.keys().read()).await?
     };
 
@@ -631,15 +623,14 @@ pub(crate) async fn fork(blob_id: BlobId, src_branch: &Branch, dst_branch: &Bran
 
         let encoded_locator = locator.encode(read_key);
 
-        let (block_id, block_presence) =
-            match tx.find_block(src_branch.id(), &encoded_locator).await {
-                Ok(id) => id,
-                Err(store::Error::LocatorNotFound) => {
-                    // end of the blob
-                    break;
-                }
-                Err(error) => return Err(error.into()),
-            };
+        let (block_id, block_presence) = match src_branch.find_block(tx, &encoded_locator).await {
+            Ok(id) => id,
+            Err(store::Error::LocatorNotFound) => {
+                // end of the blob
+                break;
+            }
+            Err(error) => return Err(error.into()),
+        };
 
         changeset.link_block(encoded_locator, block_id, block_presence);
 

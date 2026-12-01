@@ -117,6 +117,7 @@ std::ostream& operator << (std::ostream& os, const Service& e) {
         case Service::not_directory: os << "not_directory"; break;
         case Service::directory_not_empty: os << "directory_not_empty"; break;
         case Service::resource_busy: os << "resource_busy"; break;
+        case Service::snapshot_not_found: os << "snapshot_not_found"; break;
         case Service::runtime_initialize_error: os << "runtime_initialize_error"; break;
         case Service::config_error: os << "config_error"; break;
         case Service::tls_certificates_not_found: os << "tls_certificates_not_found"; break;
@@ -155,6 +156,7 @@ const char* error_message(error::Service ec) noexcept {
         case error::Service::not_directory: return "NotDirectory";
         case error::Service::directory_not_empty: return "DirectoryNotEmpty";
         case error::Service::resource_busy: return "ResourceBusy";
+        case error::Service::snapshot_not_found: return "SnapshotNotFound";
         case error::Service::runtime_initialize_error: return "RuntimeInitializeError";
         case error::Service::config_error: return "ConfigError";
         case error::Service::tls_certificates_not_found: return "TlsCertificatesNotFound";

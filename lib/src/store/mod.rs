@@ -45,13 +45,13 @@ use crate::{
     debug::DebugPrinter,
     progress::Progress,
     protocol::{
-        BlockContent, BlockId, BlockNonce, InnerNodes, LeafNodes, RootNode, RootNodeFilter,
-        SingleBlockPresence,
+        BlockContent, BlockId, BlockNonce, InnerNodes, LeafNodes, NodeState, RootNode,
+        RootNodeFilter, SingleBlockPresence,
     },
     sync::broadcast_hash_set,
     version_vector::VersionVector,
 };
-use futures_util::{Stream, TryStreamExt};
+use futures_util::{Stream, TryStreamExt, future};
 use std::{
     borrow::Cow,
     ops::{Deref, DerefMut},
@@ -405,7 +405,7 @@ impl Reader {
         branch_id: &PublicKey,
     ) -> Result<usize, Error> {
         let root_hash = self
-            .load_latest_approved_root_node(branch_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(branch_id, RootNodeFilter::Any)
             .await?
             .proof
             .hash;
@@ -413,7 +413,10 @@ impl Reader {
     }
 
     /// Load the latest approved root node of the given branch.
-    pub async fn load_latest_approved_root_node(
+    ///
+    /// Note this ignores any snapshot the branch might be pinned to. Code reading the content of a
+    /// branch should use `Branch::root_node` instead.
+    pub async fn load_latest_approved_root_node_unpinned(
         &mut self,
         branch_id: &PublicKey,
         filter: RootNodeFilter,
@@ -438,6 +441,22 @@ impl Reader {
                 Ok(new)
             }
         }
+    }
+
+    /// Loads the approved root node of the given branch with the given hash, if it (still) exists.
+    pub async fn load_approved_root_node_by_hash(
+        &mut self,
+        writer_id: &PublicKey,
+        hash: &Hash,
+    ) -> Result<Option<RootNode>, Error> {
+        root_node::load_all_by_hash(self.db(), hash)
+            .try_filter(|node| {
+                future::ready(
+                    node.proof.writer_id == *writer_id && node.summary.state == NodeState::Approved,
+                )
+            })
+            .try_next()
+            .await
     }
 
     pub async fn load_prev_approved_root_node(
@@ -496,7 +515,7 @@ impl Reader {
         writer_id: &PublicKey,
     ) -> Result<VersionVector, Error> {
         match self
-            .load_latest_approved_root_node(writer_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(writer_id, RootNodeFilter::Any)
             .await
         {
             Ok(node) => Ok(node.version_vector_bump()),
@@ -519,14 +538,18 @@ pub(crate) struct ReadTransaction {
 }
 
 impl ReadTransaction {
-    /// Finds the block id corresponding to the given locator in the given branch.
-    pub async fn find_block(
+    /// Finds the block id corresponding to the given locator in the latest snapshot of the given
+    /// branch.
+    ///
+    /// Note this ignores any snapshot the branch might be pinned to. Code reading the content of a
+    /// branch should use `find_block_at` with `Branch::root_node` instead.
+    pub async fn find_block_unpinned(
         &mut self,
         branch_id: &PublicKey,
         encoded_locator: &Hash,
     ) -> Result<(BlockId, SingleBlockPresence), Error> {
         let root_node = self
-            .load_latest_approved_root_node(branch_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(branch_id, RootNodeFilter::Any)
             .await?;
         self.find_block_at(&root_node, encoded_locator).await
     }

@@ -596,8 +596,10 @@ impl<'a> JointDirectoryRef<'a> {
                 {
                     return Err(e);
                 }
+                // A pinned branch reads only from its snapshot, so a missing version is an error.
                 Err(Error::Store(store::Error::BlockNotFound))
-                    if matches!(missing_version_strategy, MissingVersionStrategy::Skip) =>
+                    if matches!(missing_version_strategy, MissingVersionStrategy::Skip)
+                        && !version.branch().is_pinned() =>
                 {
                     // Some of the directories on remote branches may fail due to them not yet
                     // being fully downloaded from remote peers. This is OK and we'll treat such

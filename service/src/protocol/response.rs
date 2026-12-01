@@ -3,7 +3,7 @@ use crate::{
     stream::NetworkStreamHandle,
 };
 use ouisync::{
-    AccessMode, EntryType, NatBehavior, NetworkEvent, PeerAddr, PeerInfo, Progress,
+    AccessMode, EntryType, JointSnapshot, NatBehavior, NetworkEvent, PeerAddr, PeerInfo, Progress,
     PublicRuntimeId, ShareToken, Stats, StorageSize,
     crypto::{PasswordSalt, cipher::SecretKey},
 };
@@ -119,6 +119,11 @@ pub struct UnexpectedResponse;
 pub struct DirectoryEntry {
     pub name: String,
     pub entry_type: EntryType,
+    /// Hash of the entry's version vector. It changes whenever the entry changes, and for
+    /// directories whenever anything inside them changes (also in subdirectories), so it can be
+    /// used to detect changes without reading the entry.
+    #[serde(with = "serde_bytes")]
+    pub version_hash: Vec<u8>,
 }
 
 #[derive(Eq, PartialEq, Debug, Serialize, Deserialize)]

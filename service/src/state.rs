@@ -27,10 +27,10 @@ use crate::{
 use futures_util::stream::FuturesUnordered;
 use ouisync::{
     Access, AccessChange, AccessMode, AccessSecrets, Credentials, DhtLookupStream, DhtPin,
-    EntryType, Event, INFO_HASH_LEN, InfoHash, LocalSecret, NatBehavior, Network,
+    EntryType, Event, INFO_HASH_LEN, InfoHash, JointSnapshot, LocalSecret, NatBehavior, Network,
     NetworkEventReceiver, PeerAddr, PeerInfo, Progress, PublicRuntimeId, Registration, Repository,
     RepositoryParams, SetLocalSecret, ShareToken, Stats, StorageSize, TopicId,
-    crypto::{Password, PasswordSalt, cipher::SecretKey},
+    crypto::{Hashable, Password, PasswordSalt, cipher::SecretKey},
 };
 use ouisync_macros::api;
 #[cfg(feature = "vfs")]
@@ -1716,24 +1716,55 @@ impl State {
         Ok(())
     }
 
+    /// Returns the current joint snapshot of the repository: an opaque token identifying the latest
+    /// snapshot of each branch. Pass it to [Self::repository_read_directory] and
+    /// [Self::repository_open_file] to read from exactly those snapshots.
+    ///
+    /// Equal tokens mean the content of the repository (its directories and files) hasn't changed,
+    /// but not that nothing has changed: blocks of those snapshots can keep arriving without
+    /// creating new snapshots. So a read at a token that failed because some data hadn't been
+    /// downloaded yet can succeed later at the same token.
+    #[api]
+    pub async fn repository_get_joint_snapshot(
+        &self,
+        repo: RepositoryHandle,
+    ) -> Result<JointSnapshot, Error> {
+        let repo = self
+            .repos
+            .get_repository(repo)
+            .ok_or(Error::InvalidArgument)?;
+
+        Ok(repo.joint_snapshot().await?)
+    }
+
     /// Returns the entries of the directory at the given path in the repository.
+    ///
+    /// - `joint_snapshot`: if given (see [Self::repository_get_joint_snapshot]), the directory is
+    ///   read from exactly those snapshots. If some of its data hasn't been downloaded yet, this
+    ///   fails instead of falling back to an older version of the directory, and if any of the
+    ///   snapshots no longer exists, it fails with `SnapshotNotFound`.
     #[api]
     pub async fn repository_read_directory(
         &self,
         repo: RepositoryHandle,
         path: String,
+        joint_snapshot: Option<JointSnapshot>,
     ) -> Result<Vec<DirectoryEntry>, Error> {
         let repo = self
             .repos
             .get_repository(repo)
             .ok_or(Error::InvalidArgument)?;
 
-        let dir = repo.open_directory(path).await?;
+        let dir = match joint_snapshot {
+            Some(snapshot) => repo.open_directory_at(path, &snapshot).await?,
+            None => repo.open_directory(path).await?,
+        };
         let entries = dir
             .entries()
             .map(|entry| DirectoryEntry {
                 name: entry.unique_name().into_owned(),
                 entry_type: entry.entry_type(),
+                version_hash: entry.version_vector().hash().as_ref().to_vec(),
             })
             .collect();
 
@@ -1784,11 +1815,16 @@ impl State {
     }
 
     /// Opens an existing file at the given path in the repository.
+    ///
+    /// - `joint_snapshot`: if given (see [Self::repository_get_joint_snapshot]), the file is opened
+    ///   and later read from exactly those snapshots, and it's read-only. Fails with
+    ///   `SnapshotNotFound` if any of the snapshots no longer exists.
     #[api]
     pub async fn repository_open_file(
         &self,
         repo: RepositoryHandle,
         path: String,
+        joint_snapshot: Option<JointSnapshot>,
     ) -> Result<FileHandle, Error> {
         let repo = self
             .repos
@@ -1796,7 +1832,10 @@ impl State {
             .ok_or(Error::InvalidArgument)?;
         let local_branch = repo.local_branch()?;
 
-        let file = repo.open_file(path).await?;
+        let file = match joint_snapshot {
+            Some(snapshot) => repo.open_file_at(path, &snapshot).await?,
+            None => repo.open_file(path).await?,
+        };
         let holder = FileHolder { file, local_branch };
         let handle = self.files.insert(holder);
 

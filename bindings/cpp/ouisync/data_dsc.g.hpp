@@ -322,6 +322,14 @@ template<> struct describe::Struct<Progress> : std::true_type {
     }
 };
 
+template<> struct describe::Struct<JointSnapshot> : std::true_type {
+    static const describe::FieldsType fields_type = describe::FieldsType::DIRECT;
+    template<class Observer>
+    static void describe(Observer& o, JointSnapshot& v) {
+        o.field(v.value);
+    }
+};
+
 template<> struct describe::Struct<TopicId> : std::true_type {
     static const describe::FieldsType fields_type = describe::FieldsType::DIRECT;
     template<class Observer>
@@ -366,6 +374,7 @@ template<> struct describe::Enum<error::Service> : std::true_type {
             static_cast<uint16_t>(error::Service::not_directory),
             static_cast<uint16_t>(error::Service::directory_not_empty),
             static_cast<uint16_t>(error::Service::resource_busy),
+            static_cast<uint16_t>(error::Service::snapshot_not_found),
             static_cast<uint16_t>(error::Service::runtime_initialize_error),
             static_cast<uint16_t>(error::Service::config_error),
             static_cast<uint16_t>(error::Service::tls_certificates_not_found),
@@ -379,7 +388,7 @@ template<> struct describe::Enum<error::Service> : std::true_type {
             static_cast<uint16_t>(error::Service::mount_dir_unspecified),
             static_cast<uint16_t>(error::Service::other),
         };
-        for (size_t i = 0; i != 31; ++i) {
+        for (size_t i = 0; i != 32; ++i) {
             if (v == values[i]) return true;
         }
         return false;
@@ -436,6 +445,7 @@ template<> struct describe::Struct<DirectoryEntry> : std::true_type {
     static void describe(Observer& o, DirectoryEntry& v) {
         o.field(v.name);
         o.field(v.entry_type);
+        o.field(v.version_hash);
     }
 };
 

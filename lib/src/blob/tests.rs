@@ -6,7 +6,7 @@ use crate::{
     db,
     error::Error,
     event::EventSender,
-    protocol::BLOCK_SIZE,
+    protocol::{BLOCK_SIZE, RootNodeFilter},
     store::{Store, WriteTransaction},
     test_utils::{self, init_log},
 };
@@ -417,8 +417,14 @@ async fn modify_blob() {
     let locator1 = locator1.encode(branch.keys().read());
 
     let (old_block_id0, old_block_id1) = {
-        let (id0, _) = tx.find_block(branch.id(), &locator0).await.unwrap();
-        let (id1, _) = tx.find_block(branch.id(), &locator1).await.unwrap();
+        let (id0, _) = tx
+            .find_block_unpinned(branch.id(), &locator0)
+            .await
+            .unwrap();
+        let (id1, _) = tx
+            .find_block_unpinned(branch.id(), &locator1)
+            .await
+            .unwrap();
         (id0, id1)
     };
 
@@ -435,8 +441,14 @@ async fn modify_blob() {
         .await
         .unwrap();
 
-    let (new_block_id0, _) = tx.find_block(branch.id(), &locator0).await.unwrap();
-    let (new_block_id1, _) = tx.find_block(branch.id(), &locator1).await.unwrap();
+    let (new_block_id0, _) = tx
+        .find_block_unpinned(branch.id(), &locator0)
+        .await
+        .unwrap();
+    let (new_block_id1, _) = tx
+        .find_block_unpinned(branch.id(), &locator1)
+        .await
+        .unwrap();
 
     assert_ne!(new_block_id0, old_block_id0);
     assert_ne!(new_block_id1, old_block_id1);
@@ -716,7 +728,7 @@ async fn fork_then_remove_src_branch() {
 
     // Remove the src branch
     let root_node = tx
-        .load_latest_approved_root_node(src_branch.id(), RootNodeFilter::Any)
+        .load_latest_approved_root_node_unpinned(src_branch.id(), RootNodeFilter::Any)
         .await
         .unwrap();
     tx.remove_branch(&root_node).await.unwrap();

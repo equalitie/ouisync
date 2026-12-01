@@ -90,6 +90,9 @@ std::string_view variant_name(const Request::Alternatives& variant) {
     if (std::get_if<Request::RepositoryGetInfoHash>(&variant) != nullptr) {
         return std::string_view("RepositoryGetInfoHash");
     }
+    if (std::get_if<Request::RepositoryGetJointSnapshot>(&variant) != nullptr) {
+        return std::string_view("RepositoryGetJointSnapshot");
+    }
     if (std::get_if<Request::RepositoryGetMetadata>(&variant) != nullptr) {
         return std::string_view("RepositoryGetMetadata");
     }
@@ -411,6 +414,9 @@ std::string_view variant_name(const Response::Alternatives& variant) {
     }
     if (std::get_if<Response::File>(&variant) != nullptr) {
         return std::string_view("File");
+    }
+    if (std::get_if<Response::JointSnapshot>(&variant) != nullptr) {
+        return std::string_view("JointSnapshot");
     }
     if (std::get_if<Response::NatBehavior>(&variant) != nullptr) {
         return std::string_view("NatBehavior");

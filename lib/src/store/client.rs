@@ -729,7 +729,7 @@ mod tests {
             .acquire_read()
             .await
             .unwrap()
-            .load_latest_approved_root_node(&local_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(&local_id, RootNodeFilter::Any)
             .await
             .unwrap();
 
@@ -752,7 +752,7 @@ mod tests {
                 .acquire_read()
                 .await
                 .unwrap()
-                .load_latest_approved_root_node(&local_id, RootNodeFilter::Any)
+                .load_latest_approved_root_node_unpinned(&local_id, RootNodeFilter::Any)
                 .await
                 .unwrap()
                 .summary
@@ -791,7 +791,7 @@ mod tests {
             .acquire_read()
             .await
             .unwrap()
-            .load_latest_approved_root_node(&local_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(&local_id, RootNodeFilter::Any)
             .await
             .unwrap();
 
@@ -821,7 +821,7 @@ mod tests {
                 .acquire_read()
                 .await
                 .unwrap()
-                .load_latest_approved_root_node(&remote_id, RootNodeFilter::Any)
+                .load_latest_approved_root_node_unpinned(&remote_id, RootNodeFilter::Any)
                 .await
                 .unwrap()
                 .summary
@@ -854,7 +854,7 @@ mod tests {
             .acquire_read()
             .await
             .unwrap()
-            .load_latest_approved_root_node(&branch_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(&branch_id, RootNodeFilter::Any)
             .await
             .unwrap();
         assert_eq!(node.proof.version_vector, vv0);
@@ -881,7 +881,7 @@ mod tests {
             .acquire_read()
             .await
             .unwrap()
-            .load_latest_approved_root_node(&branch_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(&branch_id, RootNodeFilter::Any)
             .await
             .unwrap();
         assert_eq!(node.proof.version_vector, vv1);
@@ -1642,7 +1642,7 @@ mod tests {
             .acquire_read()
             .await
             .unwrap()
-            .load_latest_approved_root_node(&remote_id, RootNodeFilter::Any)
+            .load_latest_approved_root_node_unpinned(&remote_id, RootNodeFilter::Any)
             .await
             .unwrap();
         assert_eq!(root_node.proof.hash, *snapshot_v2.root_hash());

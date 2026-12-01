@@ -579,6 +579,26 @@ fn write_api_class(
 
         let kw_args = use_keyword_args(name, &op_name);
 
+        // Without keyword args, the trailing nullable args are optional (like in the other
+        // languages), so adding a new nullable arg at the end doesn't break existing callers. But
+        // only if there is also a required arg, so that e.g. `setQuota(null)` (which removes the
+        // quota) can't be called as just `setQuota()` (like in Swift).
+        let first_arg = if handle { 1 } else { 0 };
+        let first_optional = if kw_args {
+            None
+        } else {
+            variant
+                .fields
+                .iter()
+                .enumerate()
+                .skip(first_arg)
+                .fold(None, |first, (index, (_, field))| match field.ty {
+                    Type::Option(_) => first.or(Some(index)),
+                    _ => None,
+                })
+                .filter(|first| *first > first_arg)
+        };
+
         write_docs(out, I, &variant.docs)?;
         write!(
             out,
@@ -616,13 +636,19 @@ fn write_api_class(
                 write!(out, "{}", kw_arg.suffix())?;
             }
 
-            writeln!(out, ",")?;
+            if first_optional == Some(index + 1) {
+                writeln!(out, ", [")?;
+            } else {
+                writeln!(out, ",")?;
+            }
         }
 
         write!(out, "{I}")?;
 
         if kw_args {
             write!(out, "}}")?;
+        } else if first_optional.is_some() {
+            write!(out, "]")?;
         }
 
         writeln!(out, ") async {{")?;

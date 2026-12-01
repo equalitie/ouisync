@@ -278,6 +278,159 @@ async fn append_to_file() {
 }
 
 #[tokio::test]
+async fn joint_snapshot_token() {
+    let (_base_dir, repo) = setup().await;
+    create_file_with_content(&repo, "foo.txt", b"foo").await;
+
+    let snapshot = repo.joint_snapshot().await.unwrap();
+
+    // Same token while nothing changes.
+    assert_eq!(repo.joint_snapshot().await.unwrap(), snapshot);
+    assert_matches!(repo.open_directory_at("/", &snapshot).await, Ok(_));
+
+    // Any change gives a different token.
+    create_file_with_content(&repo, "bar.txt", b"bar").await;
+    assert_ne!(repo.joint_snapshot().await.unwrap(), snapshot);
+
+    // The local branch keeps only its latest snapshot, so the old one is gone.
+    assert_matches!(
+        repo.open_directory_at("/", &snapshot).await,
+        Err(Error::SnapshotNotFound)
+    );
+}
+
+#[tokio::test]
+async fn invalid_joint_snapshot_token() {
+    let (_base_dir, repo) = setup().await;
+    create_file_with_content(&repo, "foo.txt", b"foo").await;
+
+    let token = repo.joint_snapshot().await.unwrap().as_ref().to_vec();
+
+    assert_matches!(
+        repo.open_directory_at("/", &JointSnapshot::from(vec![]))
+            .await,
+        Err(Error::InvalidArgument)
+    );
+    assert_matches!(
+        repo.open_directory_at("/", &JointSnapshot::from(token[..token.len() - 1].to_vec()))
+            .await,
+        Err(Error::InvalidArgument)
+    );
+
+    // Well formed, but no such snapshot.
+    let mut unknown = token.clone();
+    let last = unknown.len() - 1;
+    unknown[last] ^= 0xff;
+    assert_matches!(
+        repo.open_directory_at("/", &JointSnapshot::from(unknown))
+            .await,
+        Err(Error::SnapshotNotFound)
+    );
+}
+
+#[tokio::test]
+async fn read_at_joint_snapshot() {
+    let (_base_dir, repo) = setup().await;
+    create_file_with_content(&repo, "dir/foo.txt", b"foo").await;
+
+    let snapshot = repo.joint_snapshot().await.unwrap();
+
+    let dir = repo.open_directory_at("dir", &snapshot).await.unwrap();
+    let names: Vec<_> = dir.entries().map(|entry| entry.name().to_owned()).collect();
+    assert_eq!(names, ["foo.txt"]);
+
+    let mut file = repo.open_file_at("dir/foo.txt", &snapshot).await.unwrap();
+    assert_eq!(file.read_to_end().await.unwrap(), b"foo");
+}
+
+// Reads at a joint snapshot must never silently read a newer snapshot. Here the snapshot is
+// replaced, and the local branch keeps only its latest snapshot, so the old one is removed. Ouisync
+// makes no guarantees about reading a removed snapshot, so each read may either fail or return the
+// old content, but never the new one. The comments say which outcome is currently expected.
+#[tokio::test]
+async fn read_at_outdated_joint_snapshot() {
+    let (_base_dir, repo) = setup().await;
+    create_file_with_content(&repo, "foo.txt", b"old").await;
+
+    let snapshot = repo.joint_snapshot().await.unwrap();
+    let mut file_opened_before = repo.open_file_at("foo.txt", &snapshot).await.unwrap();
+    let dir_opened_before = repo.open_directory_at("/", &snapshot).await.unwrap();
+
+    let mut file = repo.open_file("foo.txt").await.unwrap();
+    file.truncate(0).unwrap();
+    file.write_all(b"new").await.unwrap();
+    file.flush().await.unwrap();
+    drop(file);
+    create_file_with_content(&repo, "bar.txt", b"bar").await;
+
+    // Expected: the token no longer resolves.
+    match repo.open_file_at("foo.txt", &snapshot).await {
+        Ok(mut file) => {
+            if let Ok(content) = file.read_to_end().await {
+                assert_eq!(content, b"old");
+            }
+        }
+        Err(error) => assert_matches!(error, Error::SnapshotNotFound),
+    }
+
+    // Expected: success, because the file fits in one block, which was cached when it was opened.
+    match file_opened_before.read_to_end().await {
+        Ok(content) => assert_eq!(content, b"old"),
+        Err(error) => assert_matches!(error, Error::Store(store::Error::LocatorNotFound)),
+    }
+
+    // Opening the file through a directory opened before the change has to look it up in the
+    // pinned snapshot. Expected: failure, because the index nodes of that snapshot were removed.
+    let entry = dir_opened_before.lookup_unique("foo.txt").unwrap();
+    match entry.file().unwrap().open().await {
+        Ok(mut file) => {
+            if let Ok(content) = file.read_to_end().await {
+                assert_eq!(content, b"old");
+            }
+        }
+        Err(error) => assert_matches!(error, Error::Store(store::Error::LocatorNotFound)),
+    }
+
+    // Expected: the token no longer resolves.
+    match repo.open_directory_at("/", &snapshot).await {
+        Ok(dir) => {
+            let names: Vec<_> = dir.entries().map(|entry| entry.name().to_owned()).collect();
+            assert_eq!(names, ["foo.txt"]);
+        }
+        Err(error) => assert_matches!(error, Error::SnapshotNotFound),
+    }
+}
+
+#[tokio::test]
+async fn write_at_joint_snapshot_is_denied() {
+    let (_base_dir, repo) = setup().await;
+    create_file_with_content(&repo, "foo.txt", b"foo").await;
+
+    let snapshot = repo.joint_snapshot().await.unwrap();
+    let mut file = repo.open_file_at("foo.txt", &snapshot).await.unwrap();
+
+    file.seek(SeekFrom::End(0));
+    file.write_all(b"bar").await.unwrap();
+    assert_matches!(file.flush().await, Err(Error::PermissionDenied));
+
+    // Nor can its content be forked into the local branch to be written there.
+    let mut file = repo.open_file_at("foo.txt", &snapshot).await.unwrap();
+    assert_matches!(
+        file.fork(repo.local_branch().unwrap()).await,
+        Err(Error::PermissionDenied)
+    );
+
+    let mut file = repo.open_file("foo.txt").await.unwrap();
+    assert_eq!(file.read_to_end().await.unwrap(), b"foo");
+}
+
+async fn create_file_with_content(repo: &Repository, path: &str, content: &[u8]) {
+    let mut file = repo.create_file(path).await.unwrap();
+    file.write_all(content).await.unwrap();
+    file.flush().await.unwrap();
+}
+
+#[tokio::test]
 async fn move_file_onto_non_existing_entry() {
     let (_base_dir, repo) = setup().await;
 

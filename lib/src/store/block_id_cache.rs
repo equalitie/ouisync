@@ -245,7 +245,7 @@ mod tests {
             .acquire_read()
             .await
             .unwrap()
-            .load_latest_approved_root_node(&writer_id, RootNodeFilter::Published)
+            .load_latest_approved_root_node_unpinned(&writer_id, RootNodeFilter::Published)
             .await
             .unwrap();
 
@@ -327,7 +327,7 @@ mod tests {
             .acquire_read()
             .await
             .unwrap()
-            .load_latest_approved_root_node(&writer_id_a, RootNodeFilter::Published)
+            .load_latest_approved_root_node_unpinned(&writer_id_a, RootNodeFilter::Published)
             .await
             .unwrap();
 
@@ -344,7 +344,7 @@ mod tests {
             .acquire_read()
             .await
             .unwrap()
-            .load_latest_approved_root_node(&writer_id_b, RootNodeFilter::Published)
+            .load_latest_approved_root_node_unpinned(&writer_id_b, RootNodeFilter::Published)
             .await
             .unwrap();
 
@@ -383,7 +383,7 @@ mod tests {
             .acquire_read()
             .await
             .unwrap()
-            .load_latest_approved_root_node(&writer_id_a, RootNodeFilter::Published)
+            .load_latest_approved_root_node_unpinned(&writer_id_a, RootNodeFilter::Published)
             .await
             .unwrap();
 

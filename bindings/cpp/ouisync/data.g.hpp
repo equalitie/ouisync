@@ -537,6 +537,26 @@ inline bool operator != (const Progress& lhs, const Progress& rhs) {
 }
 
 /**
+ * Identifies a set of snapshots, one per branch, to read a repository from. Reading at a joint
+ * snapshot (see [Repository::open_directory_at](crate::Repository::open_directory_at)) gives a
+ * consistent view of the repository even when it's changing in the meantime, and never falls
+ * back to older snapshots when some blocks are missing: such reads fail instead.
+ *
+ * It's an opaque token. Equal tokens identify the same snapshots.
+ */
+struct JointSnapshot {
+    std::vector<uint8_t> value;
+};
+
+inline bool operator == (const JointSnapshot& lhs, const JointSnapshot& rhs) {
+    return lhs.value == rhs.value;
+}
+
+inline bool operator != (const JointSnapshot& lhs, const JointSnapshot& rhs) {
+    return !(lhs == rhs);
+}
+
+/**
  * Identified of a network stream topic.
  *
  * When two connected peers open a stream with the same topic id, they can communicate over it with
@@ -641,6 +661,10 @@ enum class Service : uint16_t {
      * File or directory is busy
      */
     resource_busy = 2053,
+    /**
+     * Snapshot no longer exists (e.g., because it has been replaced by a newer one)
+     */
+    snapshot_not_found = 2054,
     /**
      * Failed to initialize runtime
      */
@@ -757,10 +781,11 @@ inline bool operator != (const NetworkDefaults& lhs, const NetworkDefaults& rhs)
 struct DirectoryEntry {
     std::string name;
     EntryType entry_type;
+    std::vector<uint8_t> version_hash;
 };
 
 inline bool operator == (const DirectoryEntry& lhs, const DirectoryEntry& rhs) {
-    return lhs.name == rhs.name && lhs.entry_type == rhs.entry_type;
+    return lhs.name == rhs.name && lhs.entry_type == rhs.entry_type && lhs.version_hash == rhs.version_hash;
 }
 
 inline bool operator != (const DirectoryEntry& lhs, const DirectoryEntry& rhs) {

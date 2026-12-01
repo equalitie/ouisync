@@ -34,7 +34,10 @@ async fn link_and_find_block() {
         .await
         .unwrap();
 
-    let r = tx.find_block(&branch_id, &encoded_locator).await.unwrap();
+    let r = tx
+        .find_block_unpinned(&branch_id, &encoded_locator)
+        .await
+        .unwrap();
 
     assert_eq!(r, (block_id, SingleBlockPresence::Present));
 }
@@ -64,7 +67,10 @@ async fn rewrite_locator() {
             .await
             .unwrap();
 
-        let r = tx.find_block(&branch_id, &encoded_locator).await.unwrap();
+        let r = tx
+            .find_block_unpinned(&branch_id, &encoded_locator)
+            .await
+            .unwrap();
         assert_eq!(r, (b2, SingleBlockPresence::Present));
 
         assert_eq!(
@@ -96,7 +102,10 @@ async fn remove_locator() {
         .await
         .unwrap();
 
-    let r = tx.find_block(&branch_id, &encoded_locator).await.unwrap();
+    let r = tx
+        .find_block_unpinned(&branch_id, &encoded_locator)
+        .await
+        .unwrap();
     assert_eq!(r, (b, SingleBlockPresence::Present));
 
     assert_eq!(
@@ -114,7 +123,7 @@ async fn remove_locator() {
         .await
         .unwrap();
 
-    match tx.find_block(&branch_id, &encoded_locator).await {
+    match tx.find_block_unpinned(&branch_id, &encoded_locator).await {
         Err(Error::LocatorNotFound) => { /* OK */ }
         Err(_) => panic!("Error should have been LocatorNotFound"),
         Ok(_) => panic!("BranchData shouldn't have contained the block ID"),
@@ -269,7 +278,7 @@ async fn fallback() {
         .acquire_read()
         .await
         .unwrap()
-        .load_latest_approved_root_node(&branch_0_id, RootNodeFilter::Any)
+        .load_latest_approved_root_node_unpinned(&branch_0_id, RootNodeFilter::Any)
         .await
         .unwrap();
     store.remove_outdated_snapshots(&root_node).await.unwrap();
@@ -277,7 +286,9 @@ async fn fallback() {
     let mut tx = store.begin_read().await.unwrap();
 
     assert_eq!(
-        tx.find_block(&branch_0_id, &locator).await.unwrap(),
+        tx.find_block_unpinned(&branch_0_id, &locator)
+            .await
+            .unwrap(),
         (id3, SingleBlockPresence::Missing)
     );
     assert!(!tx.block_exists(&id3).await.unwrap());
@@ -433,7 +444,7 @@ async fn prune_case(ops: Vec<PruneTestOp>, rng_seed: u64) {
                     .acquire_read()
                     .await
                     .unwrap()
-                    .load_latest_approved_root_node(&branch_id, RootNodeFilter::Any)
+                    .load_latest_approved_root_node_unpinned(&branch_id, RootNodeFilter::Any)
                     .await
                 {
                     Ok(root_node) => root_node,
@@ -449,14 +460,14 @@ async fn prune_case(ops: Vec<PruneTestOp>, rng_seed: u64) {
         let mut tx = store.begin_read().await.unwrap();
 
         for (locator, expected_block_id) in &expected {
-            let (actual_block_id, _) = tx.find_block(&branch_id, locator).await.unwrap();
+            let (actual_block_id, _) = tx.find_block_unpinned(&branch_id, locator).await.unwrap();
             assert_eq!(actual_block_id, *expected_block_id);
         }
 
         // Verify the snapshot is still complete
         if approved {
             let root_hash = tx
-                .load_latest_approved_root_node(&branch_id, RootNodeFilter::Any)
+                .load_latest_approved_root_node_unpinned(&branch_id, RootNodeFilter::Any)
                 .await
                 .unwrap()
                 .proof

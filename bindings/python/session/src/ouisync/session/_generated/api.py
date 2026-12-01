@@ -231,6 +231,19 @@ class Progress:
     total: int
 
 @dataclass
+class JointSnapshot:
+    """
+    Identifies a set of snapshots, one per branch, to read a repository from. Reading at a joint
+    snapshot (see [Repository::open_directory_at](crate::Repository::open_directory_at)) gives a
+    consistent view of the repository even when it's changing in the meantime, and never falls
+    back to older snapshots when some blocks are missing: such reads fail instead.
+
+    It's an opaque token. Equal tokens identify the same snapshots.
+    """
+    _shape: ClassVar[str] = "unnamed"
+    value: bytes
+
+@dataclass
 class TopicId:
     """
     Identified of a network stream topic.
@@ -285,6 +298,8 @@ class ErrorCode(IntEnum):
     """Directory was expected to be empty but it isn't"""
     RESOURCE_BUSY = 2053
     """File or directory is busy"""
+    SNAPSHOT_NOT_FOUND = 2054
+    """Snapshot no longer exists (e.g., because it has been replaced by a newer one)"""
     RUNTIME_INITIALIZE_ERROR = 4097
     """Failed to initialize runtime"""
     CONFIG_ERROR = 4099
@@ -407,6 +422,11 @@ class OuisyncError_ResourceBusy(OuisyncError):
     def __init__(self, message: str | None = None, sources: list[str] | None = None):
         super().__init__(ErrorCode.RESOURCE_BUSY, message, sources)
 
+class OuisyncError_SnapshotNotFound(OuisyncError):
+    """Snapshot no longer exists (e.g., because it has been replaced by a newer one)"""
+    def __init__(self, message: str | None = None, sources: list[str] | None = None):
+        super().__init__(ErrorCode.SNAPSHOT_NOT_FOUND, message, sources)
+
 class OuisyncError_RuntimeInitializeError(OuisyncError):
     """Failed to initialize runtime"""
     def __init__(self, message: str | None = None, sources: list[str] | None = None):
@@ -487,6 +507,7 @@ _ERROR_VARIANTS: dict[ErrorCode, type] = {
     ErrorCode.NOT_DIRECTORY: OuisyncError_NotDirectory,
     ErrorCode.DIRECTORY_NOT_EMPTY: OuisyncError_DirectoryNotEmpty,
     ErrorCode.RESOURCE_BUSY: OuisyncError_ResourceBusy,
+    ErrorCode.SNAPSHOT_NOT_FOUND: OuisyncError_SnapshotNotFound,
     ErrorCode.RUNTIME_INITIALIZE_ERROR: OuisyncError_RuntimeInitializeError,
     ErrorCode.CONFIG_ERROR: OuisyncError_ConfigError,
     ErrorCode.TLS_CERTIFICATES_NOT_FOUND: OuisyncError_TlsCertificatesNotFound,
@@ -533,6 +554,7 @@ class DirectoryEntry:
     _shape: ClassVar[str] = "named"
     name: str
     entry_type: EntryType
+    version_hash: bytes
 
 @dataclass
 class QuotaInfo:
@@ -755,6 +777,12 @@ class Request_RepositoryGetInfoHash(Request):
     repo: RepositoryHandle
 
 @dataclass
+class Request_RepositoryGetJointSnapshot(Request):
+    _tag: ClassVar[str] = "RepositoryGetJointSnapshot"
+    _shape: ClassVar[str] = "named"
+    repo: RepositoryHandle
+
+@dataclass
 class Request_RepositoryGetMetadata(Request):
     _tag: ClassVar[str] = "RepositoryGetMetadata"
     _shape: ClassVar[str] = "named"
@@ -849,6 +877,7 @@ class Request_RepositoryOpenFile(Request):
     _shape: ClassVar[str] = "named"
     repo: RepositoryHandle
     path: str
+    joint_snapshot: JointSnapshot | None
 
 @dataclass
 class Request_RepositoryReadDirectory(Request):
@@ -856,6 +885,7 @@ class Request_RepositoryReadDirectory(Request):
     _shape: ClassVar[str] = "named"
     repo: RepositoryHandle
     path: str
+    joint_snapshot: JointSnapshot | None
 
 @dataclass
 class Request_RepositoryRemoveDirectory(Request):
@@ -1379,6 +1409,7 @@ Request._variants = {
     "RepositoryGetEntryType": Request_RepositoryGetEntryType,
     "RepositoryGetExpiration": Request_RepositoryGetExpiration,
     "RepositoryGetInfoHash": Request_RepositoryGetInfoHash,
+    "RepositoryGetJointSnapshot": Request_RepositoryGetJointSnapshot,
     "RepositoryGetMetadata": Request_RepositoryGetMetadata,
     "RepositoryGetMountPoint": Request_RepositoryGetMountPoint,
     "RepositoryGetPath": Request_RepositoryGetPath,
@@ -1529,6 +1560,12 @@ class Response_File(Response):
     _tag: ClassVar[str] = "File"
     _shape: ClassVar[str] = "unnamed"
     value: FileHandle
+
+@dataclass
+class Response_JointSnapshot(Response):
+    _tag: ClassVar[str] = "JointSnapshot"
+    _shape: ClassVar[str] = "unnamed"
+    value: JointSnapshot
 
 @dataclass
 class Response_NatBehavior(Response):
@@ -1699,6 +1736,7 @@ Response._variants = {
     "Duration": Response_Duration,
     "EntryType": Response_EntryType,
     "File": Response_File,
+    "JointSnapshot": Response_JointSnapshot,
     "NatBehavior": Response_NatBehavior,
     "NetworkEvent": Response_NetworkEvent,
     "NetworkSocket": Response_NetworkSocket,
@@ -2857,6 +2895,27 @@ class Repository:
             return response.value
         raise UnexpectedResponse()
 
+    async def get_joint_snapshot(
+        self,
+    ) -> JointSnapshot:
+        """
+        Returns the current joint snapshot of the repository: an opaque token identifying the latest
+        snapshot of each branch. Pass it to [Self::repository_read_directory] and
+        [Self::repository_open_file] to read from exactly those snapshots.
+
+        Equal tokens mean the content of the repository (its directories and files) hasn't changed,
+        but not that nothing has changed: blocks of those snapshots can keep arriving without
+        creating new snapshots. So a read at a token that failed because some data hadn't been
+        downloaded yet can succeed later at the same token.
+        """
+        request = Request_RepositoryGetJointSnapshot(
+            self._handle,
+        )
+        response = await self._client.invoke(request)
+        if isinstance(response, Response_JointSnapshot):
+            return response.value
+        raise UnexpectedResponse()
+
     async def get_metadata(
         self,
         *,
@@ -3042,11 +3101,19 @@ class Repository:
         self,
         *,
         path: str,
+        joint_snapshot: JointSnapshot | None = None,
     ) -> File:
-        """Opens an existing file at the given path in the repository."""
+        """
+        Opens an existing file at the given path in the repository.
+
+        - `joint_snapshot`: if given (see [Self::repository_get_joint_snapshot]), the file is opened
+          and later read from exactly those snapshots, and it's read-only. Fails with
+          `SnapshotNotFound` if any of the snapshots no longer exists.
+        """
         request = Request_RepositoryOpenFile(
             self._handle,
             path,
+            joint_snapshot,
         )
         response = await self._client.invoke(request)
         if isinstance(response, Response_File):
@@ -3057,11 +3124,20 @@ class Repository:
         self,
         *,
         path: str,
+        joint_snapshot: JointSnapshot | None = None,
     ) -> list[DirectoryEntry]:
-        """Returns the entries of the directory at the given path in the repository."""
+        """
+        Returns the entries of the directory at the given path in the repository.
+
+        - `joint_snapshot`: if given (see [Self::repository_get_joint_snapshot]), the directory is
+          read from exactly those snapshots. If some of its data hasn't been downloaded yet, this
+          fails instead of falling back to an older version of the directory, and if any of the
+          snapshots no longer exists, it fails with `SnapshotNotFound`.
+        """
         request = Request_RepositoryReadDirectory(
             self._handle,
             path,
+            joint_snapshot,
         )
         response = await self._client.invoke(request)
         if isinstance(response, Response_DirectoryEntries):
