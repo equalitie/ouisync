@@ -58,6 +58,8 @@ internal actor Client {
         let client = Client(conn)
 
         do {
+            try await client.negotiateProtocolVersion()
+
             // Unix sockets are authenticated via file permissions, TCP sockets need explicit
             // handshake.
             if case .tcp(_, _, let authKey) = endpoint {
@@ -136,6 +138,26 @@ internal actor Client {
 
     func close() {
         connection.cancel()
+    }
+
+    // MARK: - Protocol version negotiation
+
+    // Negotiate the API protocol version with the service. See
+    // `service/src/transport/local/protocol_negotiation.rs` for the description of the protocol.
+    private func negotiateProtocolVersion() async throws {
+        let clientVersion = UInt64(apiProtocolVersion)
+
+        var request = Data(capacity: 8)
+        request.appendBigEndian(clientVersion)
+        try await send(request)
+
+        let serverVersion = try await receiveExact(8).bigEndianUInt64
+
+        guard serverVersion == clientVersion else {
+            throw OuisyncError.Unsupported(
+                "unsupported protocol version (client: \(clientVersion), server: \(serverVersion))"
+            )
+        }
     }
 
     // MARK: - Auth

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import Network
 import OuisyncLib
 
 // Each @Test calls withFixture, which handles service + session lifecycle.
@@ -207,6 +208,30 @@ private func withFixture(
         }
     }
 
+    // Connecting to a service that uses a different API protocol version must fail.
+    @Test func connectUnsupportedProtocolVersion() async throws {
+        try await withTempDir { tempDir in
+            let configDir = tempDir.appendingPathComponent("config").path
+
+            // Fake service which responds with an unsupported protocol version.
+            let server = try await FakeServer.start(
+                respondWith: UInt64(apiProtocolVersion) + 1
+            )
+            defer { server.stop() }
+
+            try writeServiceEndpoint(
+                "tcp://127.0.0.1:\(server.port)?auth_key=\(randomHex(32))",
+                configDir: configDir
+            )
+
+            await #expect(throws: OuisyncError.Unsupported.self) {
+                _ = try await Session.create(configPath: configDir)
+            }
+
+            #expect(server.clientVersions == [UInt64(apiProtocolVersion)])
+        }
+    }
+
     // Connecting to a non-existing service must fail and not hang.
     @Test func connectRefused() async throws {
         try await withTempDir { tempDir in
@@ -270,4 +295,70 @@ private func writeServiceEndpoint(_ endpoint: String, configDir: String) throws 
 
 private func randomHex(_ count: Int) -> String {
     (0..<count).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+}
+
+// Fake service which reads the client's protocol version, responds with a fixed version and closes
+// the connection.
+private final class FakeServer: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "FakeServer")
+    private let response: UInt64
+    private var _clientVersions: [UInt64] = []
+
+    private init(listener: NWListener, response: UInt64) {
+        self.listener = listener
+        self.response = response
+    }
+
+    var port: UInt16 { listener.port!.rawValue }
+
+    var clientVersions: [UInt64] { queue.sync { _clientVersions } }
+
+    static func start(respondWith version: UInt64) async throws -> FakeServer {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let server = FakeServer(listener: try NWListener(using: params), response: version)
+
+        server.listener.newConnectionHandler = { [server] conn in
+            server.handle(conn)
+        }
+
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            server.listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    server.listener.stateUpdateHandler = nil
+                    cont.resume()
+                case .failed(let error):
+                    server.listener.stateUpdateHandler = nil
+                    cont.resume(throwing: error)
+                default:
+                    break
+                }
+            }
+            server.listener.start(queue: server.queue)
+        }
+
+        return server
+    }
+
+    func stop() {
+        listener.cancel()
+    }
+
+    private func handle(_ conn: NWConnection) {
+        conn.start(queue: queue)
+        conn.receive(minimumIncompleteLength: 8, maximumLength: 8) { [self] data, _, _, _ in
+            guard let data, data.count == 8 else {
+                conn.cancel()
+                return
+            }
+
+            _clientVersions.append(data.reduce(0) { ($0 << 8) | UInt64($1) })
+
+            var reply = response.bigEndian
+            let replyData = withUnsafeBytes(of: &reply) { Data($0) }
+            conn.send(content: replyData, completion: .contentProcessed { _ in conn.cancel() })
+        }
+    }
 }

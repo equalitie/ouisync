@@ -31,8 +31,9 @@ The Rust service owns all state and runs in a background thread. Swift talks to 
 over a local socket using MessagePack-encoded request/response frames. The socket is
 read from the config dir: `local_endpoint.sock` (unix domain socket) if it exists,
 otherwise the endpoint in `local_endpoint.conf` (`"unix://<path>"` or
-`"tcp://<host>:<port>?auth_key=<hex>"`). TCP connections do an HMAC-SHA256
-authentication handshake (unix sockets rely on file permissions). The generated `Api.swift` file models every
+`"tcp://<host>:<port>?auth_key=<hex>"`). Every connection starts with API protocol
+version negotiation; TCP connections then do an HMAC-SHA256 authentication handshake
+(unix sockets rely on file permissions). The generated `Api.swift` file models every
 request and response type; `Client.swift` handles the framing and multiplexing.
 
 ## Repository layout
@@ -44,7 +45,7 @@ bindings/swift/OuisyncLib/
 ├── build-xcframework-macos.sh      One-shot build script (macOS host only)
 ├── config.sh                       Target list for build-xcframework.sh
 ├── Sources/                        OuisyncLibCore target
-│   ├── Client.swift                Socket client, auth, framing
+│   ├── Client.swift                Socket client, negotiation, auth, framing
 │   ├── Session.swift               Session lifecycle
 │   ├── StateMonitor.swift          State monitoring helpers
 │   ├── NotificationStream.swift    Async notification stream
