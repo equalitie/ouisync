@@ -22,27 +22,15 @@ internal actor Client {
     // MARK: - Public API
 
     static func connect(configPath: String) async throws -> Client {
-        // Read endpoint config
-        let configFile = (configPath as NSString).appendingPathComponent("local_endpoint.conf")
-        let configData = try Data(contentsOf: URL(fileURLWithPath: configFile))
+        let endpoint = try readServiceEndpoint(configDir: configPath)
 
-        struct LocalEndpoint: Decodable {
-            let port: Int
-            let auth_key: String
+        let conn: NWConnection
+        switch endpoint {
+        case .unix(let path):
+            conn = NWConnection(to: .unix(path: path), using: .tcp)
+        case .tcp(let host, let port, _):
+            conn = NWConnection(host: host, port: port, using: .tcp)
         }
-        let endpoint = try JSONDecoder().decode(LocalEndpoint.self, from: configData)
-
-        guard endpoint.auth_key.count == 64,
-              let authKeyData = Data(hexString: endpoint.auth_key)
-        else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        let authKey = SymmetricKey(data: authKeyData)
-
-        // Connect
-        let host = NWEndpoint.Host("127.0.0.1")
-        let port = NWEndpoint.Port(integerLiteral: UInt16(endpoint.port))
-        let conn = NWConnection(host: host, port: port, using: .tcp)
 
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             conn.stateUpdateHandler = { state in
@@ -50,9 +38,13 @@ internal actor Client {
                 case .ready:
                     conn.stateUpdateHandler = nil
                     cont.resume()
-                case .failed(let error):
+                case .failed(let error), .waiting(let error):
+                    // `.waiting` means the connection can't be established right now (e.g. connection
+                    // refused or socket file missing) and would be retried indefinitely. For a local
+                    // service that's a failure.
                     conn.stateUpdateHandler = nil
-                    cont.resume(throwing: error)
+                    conn.cancel()
+                    cont.resume(throwing: OuisyncError.ConnectionRefused("\(error)"))
                 case .cancelled:
                     conn.stateUpdateHandler = nil
                     cont.resume(throwing: CocoaError(.userCancelled))
@@ -64,7 +56,18 @@ internal actor Client {
         }
 
         let client = Client(conn)
-        try await client.runAuth(authKey: authKey)
+
+        do {
+            // Unix sockets are authenticated via file permissions, TCP sockets need explicit
+            // handshake.
+            if case .tcp(_, _, let authKey) = endpoint {
+                try await client.runAuth(authKey: authKey)
+            }
+        } catch {
+            conn.cancel()
+            throw error
+        }
+
         Task { await client.receiveLoop() }
         return client
     }
@@ -289,6 +292,74 @@ internal actor Client {
             }
         }
     }
+}
+
+// MARK: - Service endpoint
+
+private enum ServiceEndpoint {
+    case unix(path: String)
+    case tcp(host: NWEndpoint.Host, port: NWEndpoint.Port, authKey: SymmetricKey)
+}
+
+private func readServiceEndpoint(configDir: String) throws -> ServiceEndpoint {
+    let unixSocket = (configDir as NSString).appendingPathComponent("local_endpoint.sock")
+    if FileManager.default.fileExists(atPath: unixSocket) {
+        return .unix(path: unixSocket)
+    }
+
+    let confFile = (configDir as NSString).appendingPathComponent("local_endpoint.conf")
+    let confData = try Data(contentsOf: URL(fileURLWithPath: confFile))
+
+    guard let raw = try? JSONDecoder().decode(String.self, from: confData) else {
+        let content = String(data: confData, encoding: .utf8) ?? "<binary>"
+        throw OuisyncError.InvalidData("invalid service endpoint: \(content)")
+    }
+
+    return try parseServiceEndpoint(raw, configDir: configDir)
+}
+
+private func parseServiceEndpoint(_ raw: String, configDir: String) throws -> ServiceEndpoint {
+    func invalid(_ reason: String) -> OuisyncError {
+        OuisyncError.InvalidData("invalid service endpoint: \(raw) - \(reason)")
+    }
+
+    let unixPrefix = "unix://"
+    if raw.hasPrefix(unixPrefix) {
+        let path = String(raw.dropFirst(unixPrefix.count))
+        guard !path.isEmpty else { throw invalid("missing path") }
+
+        // Relative path is resolved against the config dir.
+        if (path as NSString).isAbsolutePath {
+            return .unix(path: path)
+        } else {
+            return .unix(path: (configDir as NSString).appendingPathComponent(path))
+        }
+    }
+
+    guard let url = URLComponents(string: raw) else { throw invalid("malformed") }
+    guard url.scheme == "tcp" else { throw invalid("unsupported scheme") }
+
+    guard var host = url.host, !host.isEmpty else { throw invalid("missing host") }
+    // IPv6 literal (`[::1]`)
+    if host.hasPrefix("["), host.hasSuffix("]") {
+        host = String(host.dropFirst().dropLast())
+    }
+
+    guard let rawAuthKey = url.queryItems?.first(where: { $0.name == "auth_key" })?.value,
+          !rawAuthKey.isEmpty
+    else {
+        throw invalid("missing auth_key query parameter")
+    }
+    guard let authKey = Data(hexString: rawAuthKey) else { throw invalid("invalid auth_key") }
+
+    guard let rawPort = url.port else { throw invalid("missing port") }
+    // Port 0 is only meaningful to the service (bind to random port), not to the client.
+    guard rawPort != 0 else { throw invalid("port must not be zero") }
+    guard let port = UInt16(exactly: rawPort).flatMap(NWEndpoint.Port.init(rawValue:)) else {
+        throw invalid("invalid port")
+    }
+
+    return .tcp(host: NWEndpoint.Host(host), port: port, authKey: SymmetricKey(data: authKey))
 }
 
 // MARK: - ResponseResult decoding

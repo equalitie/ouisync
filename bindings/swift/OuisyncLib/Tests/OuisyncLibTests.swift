@@ -141,3 +141,133 @@ private func withFixture(
         }
     }
 }
+
+// MARK: - Client transport
+
+@Suite struct ClientTests {
+
+    // Run sanity check with the default API protocol transport (unix domain socket on platforms that
+    // support it, TCP on loopback otherwise)
+    @Test func sanityCheckDefault() async throws {
+        try await withTempDir { tempDir in
+            try await sanityCheck(configDir: tempDir.appendingPathComponent("config").path)
+        }
+    }
+
+    // Run sanity check with TCP on loopback as the API protocol transport.
+    @Test func sanityCheckTcp() async throws {
+        try await withTempDir { tempDir in
+            let configDir = tempDir.appendingPathComponent("config").path
+            try writeServiceEndpoint(
+                "tcp://127.0.0.1:0?auth_key=\(randomHex(32))",
+                configDir: configDir
+            )
+
+            try await sanityCheck(configDir: configDir)
+        }
+    }
+
+    // Run sanity check with unix domain socket at custom location as the API protocol transport.
+    @Test func sanityCheckUnixCustomPath() async throws {
+        try await withTempDir { tempDir in
+            let configDir = tempDir.appendingPathComponent("config").path
+            let socketDir = tempDir.appendingPathComponent("sockets").path
+            try FileManager.default.createDirectory(
+                atPath: socketDir,
+                withIntermediateDirectories: true
+            )
+
+            try writeServiceEndpoint(
+                "unix://\(socketDir)/ouisync.sock",
+                configDir: configDir
+            )
+
+            try await sanityCheck(configDir: configDir)
+
+            #expect(!FileManager.default.fileExists(
+                atPath: (configDir as NSString).appendingPathComponent("local_endpoint.sock")
+            ))
+        }
+    }
+
+    // Connecting to TCP service endpoint with missing or zero port must fail.
+    @Test(arguments: ["127.0.0.1", "127.0.0.1:0", "[::1]", "[::1]:0"])
+    func connectTcpInvalidPort(endpoint: String) async throws {
+        try await withTempDir { tempDir in
+            let configDir = tempDir.appendingPathComponent("config").path
+            try writeServiceEndpoint(
+                "tcp://\(endpoint)?auth_key=\(randomHex(32))",
+                configDir: configDir
+            )
+
+            let error = await #expect(throws: OuisyncError.InvalidData.self) {
+                _ = try await Session.create(configPath: configDir)
+            }
+            #expect(error?.message?.contains("port") == true)
+        }
+    }
+
+    // Connecting to a non-existing service must fail and not hang.
+    @Test func connectRefused() async throws {
+        try await withTempDir { tempDir in
+            let configDir = tempDir.appendingPathComponent("config").path
+            let socketDir = tempDir.appendingPathComponent("sockets").path
+            try FileManager.default.createDirectory(
+                atPath: socketDir,
+                withIntermediateDirectories: true
+            )
+
+            try writeServiceEndpoint(
+                "unix://\(socketDir)/missing.sock",
+                configDir: configDir
+            )
+
+            await #expect(throws: OuisyncError.ConnectionRefused.self) {
+                _ = try await Session.create(configPath: configDir)
+            }
+        }
+    }
+}
+
+private func sanityCheck(configDir: String) async throws {
+    let service = try await OuisyncService.start(configDir: configDir)
+
+    do {
+        let session = try await Session.create(configPath: configDir)
+        do {
+            _ = try await session.getStoreDirs()
+        } catch {
+            await session.close()
+            throw error
+        }
+        await session.close()
+    } catch {
+        try? await service.stop()
+        throw error
+    }
+
+    try await service.stop()
+}
+
+// Creates a temporary directory, passes it to `body` and removes it afterwards.
+//
+// Uses a short path under `/tmp` (instead of `FileManager.temporaryDirectory` which is quite long on
+// macOS) so that unix socket paths inside it fit into the `sun_path` limit (104 bytes).
+private func withTempDir(_ body: (URL) async throws -> Void) async throws {
+    let name = "ouisync-" + UUID().uuidString.prefix(8)
+    let tempDir = URL(fileURLWithPath: "/tmp").appendingPathComponent(name)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    try await body(tempDir)
+}
+
+private func writeServiceEndpoint(_ endpoint: String, configDir: String) throws {
+    try FileManager.default.createDirectory(atPath: configDir, withIntermediateDirectories: true)
+    let data = try JSONEncoder().encode(endpoint)
+    try data.write(to: URL(fileURLWithPath: configDir).appendingPathComponent("local_endpoint.conf"))
+}
+
+private func randomHex(_ count: Int) -> String {
+    (0..<count).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+}

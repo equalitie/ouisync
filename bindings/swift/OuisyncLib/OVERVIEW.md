@@ -15,7 +15,7 @@ Swift bindings for the [ouisync](https://github.com/equalitie/ouisync) P2P file-
 ┌────────────────────▼────────────────────────────────────────────┐
 │  OuisyncLibCore  (Sources/)                                     │
 │  Session, Repository, File, OuisyncError, …                     │
-│  Client: TCP + HMAC-SHA256 auth + MessagePack framing           │
+│  Client: unix socket or TCP + MessagePack framing               │
 │  Api.swift: generated — do not edit by hand                     │
 └────────────────────┬────────────────────────────────────────────┘
                      │ uses at link time
@@ -28,9 +28,12 @@ Swift bindings for the [ouisync](https://github.com/equalitie/ouisync) P2P file-
 ```
 
 The Rust service owns all state and runs in a background thread. Swift talks to it
-over a local TCP socket using HMAC-SHA256 authentication and MessagePack-encoded
-request/response frames. The generated `Api.swift` file models every request and
-response type; `Client.swift` handles the framing and multiplexing.
+over a local socket using MessagePack-encoded request/response frames. The socket is
+read from the config dir: `local_endpoint.sock` (unix domain socket) if it exists,
+otherwise the endpoint in `local_endpoint.conf` (`"unix://<path>"` or
+`"tcp://<host>:<port>?auth_key=<hex>"`). TCP connections do an HMAC-SHA256
+authentication handshake (unix sockets rely on file permissions). The generated `Api.swift` file models every
+request and response type; `Client.swift` handles the framing and multiplexing.
 
 ## Repository layout
 
@@ -41,7 +44,7 @@ bindings/swift/OuisyncLib/
 ├── build-xcframework-macos.sh      One-shot build script (macOS host only)
 ├── config.sh                       Target list for build-xcframework.sh
 ├── Sources/                        OuisyncLibCore target
-│   ├── Client.swift                TCP client, auth, framing
+│   ├── Client.swift                Socket client, auth, framing
 │   ├── Session.swift               Session lifecycle
 │   ├── StateMonitor.swift          State monitoring helpers
 │   ├── NotificationStream.swift    Async notification stream
