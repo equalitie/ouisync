@@ -33,6 +33,8 @@ mod stun_server_list;
 mod tests;
 mod upnp;
 
+#[doc(hidden)]
+pub use self::dht::MIN_DHT_ANNOUNCE_DELAY;
 pub use self::{
     addr_filter::AddrFilter,
     bind_addr::{BindAddr, BindIp, BindPort},
@@ -1021,21 +1023,24 @@ impl Inner {
             let permit = match self.connections.reserve(addr, source) {
                 ReserveResult::Permit(permit) => permit,
                 ReserveResult::Occupied(on_release, their_source, connection_id) => {
-                    if source == their_source {
-                        // This is a duplicate from the same source, ignore it.
-                        return;
-                    }
-
-                    // This is a duplicate from a different source, if the other source releases
-                    // it, then we may want to try to keep hold of it.
+                    // This is a duplicate. If the other one releases it, then we may want to try
+                    // to keep hold of it. This applies even if it's from the same source, because
+                    // it may still have been found by a different discovery instance whose peers
+                    // can become unseen independently of ours (e.g., a DHT lookup for a different
+                    // repository, or a user-provided peer that's been removed and added again).
                     monitor.mark_as_awaiting_permit();
                     tracing::debug!(
                         parent: monitor.span(),
                         %connection_id,
-                        "Duplicate from different source - awaiting permit"
+                        ?their_source,
+                        "Duplicate - awaiting permit"
                     );
 
-                    on_release.await;
+                    select! {
+                        _ = on_release => (),
+                        // No point waiting if we no longer want to connect to the peer.
+                        _ = peer.on_unseen() => return,
+                    }
 
                     next_sleep = None;
                     backoff = create_backoff();
