@@ -65,5 +65,7 @@ pub use self::{
     store::{DATA_BLIND_VERSION, DATA_WRITE_VERSION, Error as StoreError},
     version_vector::VersionVector,
 };
+#[doc(hidden)]
+pub use self::network::MIN_DHT_ANNOUNCE_DELAY;
 pub use btdht::{INFO_HASH_LEN, InfoHash};
 pub use net::{quic::SideChannel as UdpSocket, udp::DatagramSocket};
