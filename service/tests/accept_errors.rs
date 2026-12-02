@@ -21,7 +21,7 @@ async fn accept_recovers_from_running_out_of_file_descriptors() {
     let remote_port = free_port();
     setup_remote_control(&config_dir, remote_port).await;
 
-    let mut service = Service::init(config_dir).await.unwrap();
+    let mut service = Service::init(config_dir, None).await.unwrap();
     let local_endpoint = service.local_endpoint().clone();
 
     // Connect before running out of file descriptors. The connections wait in the listeners'

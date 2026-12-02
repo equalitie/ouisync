@@ -15,8 +15,9 @@ class Bindings:
     def __init__(self, lib: ctypes.CDLL):
         self.start_service = lib.start_service
         self.start_service.argtypes = [
-            ctypes.c_char_p,
-            ctypes.c_char_p,
+            ctypes.c_char_p,  # config_dir
+            ctypes.c_char_p,  # local_endpoint
+            ctypes.c_char_p,  # debug_label
             StatusCallback,
             ctypes.c_void_p,
         ]

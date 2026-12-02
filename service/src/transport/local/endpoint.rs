@@ -2,6 +2,7 @@ use std::{
     fmt,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
+    str::FromStr,
 };
 
 use serde::{Deserialize, Deserializer, Serialize, de};
@@ -49,6 +50,47 @@ impl fmt::Display for LocalEndpoint {
             Self::Unix(path) => write!(f, "unix://{}", path.display()),
         }
     }
+}
+
+impl FromStr for LocalEndpoint {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if let Some(s) = s.strip_prefix("tcp://") {
+            let (raw_addr, raw_auth_key) = s
+                .split_once("?auth_key=")
+                .ok_or(ParseError::MissingAuthKey)?;
+
+            let addr = if let Ok(addr) = raw_addr.parse::<SocketAddr>() {
+                addr
+            } else if let Ok(addr) = raw_addr.parse::<IpAddr>() {
+                SocketAddr::from((addr, 0))
+            } else {
+                return Err(ParseError::InvalidSocketAddr);
+            };
+
+            let auth_key: AuthKey = raw_auth_key
+                .parse()
+                .map_err(|_| ParseError::InvalidAuthKey)?;
+
+            return Ok(Self::Tcp { addr, auth_key });
+        }
+
+        if let Some(s) = s.strip_prefix("unix://") {
+            let path = PathBuf::from(s);
+            return Ok(Self::Unix(path));
+        }
+
+        Err(ParseError::InvalidProtocol)
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum ParseError {
+    InvalidProtocol,
+    MissingAuthKey,
+    InvalidAuthKey,
+    InvalidSocketAddr,
 }
 
 impl Serialize for LocalEndpoint {
@@ -104,38 +146,19 @@ impl<'de> Deserialize<'de> for LocalEndpoint {
             where
                 E: de::Error,
             {
-                if let Some(v) = v.strip_prefix("tcp://") {
-                    let (raw_addr, raw_auth_key) = v.split_once("?auth_key=").ok_or(
-                        E::invalid_value(de::Unexpected::Str(v), &"'auth_key' query param"),
-                    )?;
-
-                    let addr = if let Ok(addr) = raw_addr.parse::<SocketAddr>() {
-                        addr
-                    } else if let Ok(addr) = raw_addr.parse::<IpAddr>() {
-                        SocketAddr::from((addr, 0))
-                    } else {
-                        return Err(E::invalid_value(
-                            de::Unexpected::Str(raw_addr),
-                            &"valid socket address",
-                        ));
-                    };
-
-                    let auth_key: AuthKey = raw_auth_key
-                        .parse()
-                        .map_err(|_| auth_key_parse_error(raw_auth_key))?;
-
-                    return Ok(Self::Value::Tcp { addr, auth_key });
-                }
-
-                if let Some(v) = v.strip_prefix("unix://") {
-                    let path = PathBuf::from(v);
-                    return Ok(Self::Value::Unix(path));
-                }
-
-                Err(E::invalid_value(
-                    de::Unexpected::Str(v),
-                    &"string prefixed with 'tcp://' or 'unix://'",
-                ))
+                v.parse().map_err(|error| match error {
+                    ParseError::MissingAuthKey => {
+                        E::invalid_value(de::Unexpected::Str(v), &"'auth_key' query param")
+                    }
+                    ParseError::InvalidAuthKey => auth_key_parse_error(v),
+                    ParseError::InvalidSocketAddr => {
+                        E::invalid_value(de::Unexpected::Str(v), &"valid socket address")
+                    }
+                    ParseError::InvalidProtocol => E::invalid_value(
+                        de::Unexpected::Str(v),
+                        &"string prefixed with 'tcp://' or 'unix://'",
+                    ),
+                })
             }
 
             fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
@@ -261,5 +284,20 @@ mod tests {
                 "expected {value:?} to serialize to {expected:?} but was {actual:?}"
             );
         }
+    }
+
+    #[test]
+    fn parsing() {
+        let mut rng = StdRng::seed_from_u64(0);
+        let auth_key = AuthKey::generate(&mut rng);
+        let auth_key_hex = hex::encode(auth_key.as_bytes());
+
+        assert_eq!(
+            format!("tcp://127.0.0.1:1234?auth_key={auth_key_hex}").parse(),
+            Ok(LocalEndpoint::Tcp {
+                addr: (Ipv4Addr::new(127, 0, 0, 1), 1234).into(),
+                auth_key,
+            })
+        );
     }
 }

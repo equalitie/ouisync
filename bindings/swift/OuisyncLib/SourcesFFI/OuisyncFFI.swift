@@ -22,19 +22,33 @@ public class OuisyncService {
 
     /// Start the ouisync service and wait until it is ready to accept connections.
     /// Returns a service handle; call stop() when done.
-    public static func start(configDir: String, debugLabel: String? = nil) async throws -> OuisyncService {
+    ///
+    /// - Parameters:
+    ///   - configDir: Path to the config directory of this service. Created if it doesn't exist.
+    ///   - debugLabel: Optional label used to distinguish multiple services running in the same
+    ///     process. Used mainly for testing and debugging the library itself.
+    ///   - localEndpoint: Optional endpoint the service listens on for local client connections.
+    ///     Either a unix domain socket (`"unix:///path/to/socket"`, relative paths are resolved
+    ///     against the config dir) or a TCP endpoint with an auth key
+    ///     (`"tcp://127.0.0.1:12345?auth_key=<64 hex digits>"`, port 0 picks a random free port).
+    ///     If `nil`, the endpoint from `<configDir>/local_endpoint.conf` is used, or the platform
+    ///     default if there is none. Either way the actual endpoint is written to
+    ///     `local_endpoint.conf` so that clients can find it.
+    public static func start(
+        configDir: String,
+        debugLabel: String? = nil,
+        localEndpoint: String? = nil
+    ) async throws -> OuisyncService {
         var rawHandle: UnsafeMutableRawPointer?
 
         do {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
                 let ctx = Unmanaged.passRetained(StartBox(cont)).toOpaque()
                 rawHandle = configDir.withCString { cdir in
-                    if let label = debugLabel {
-                        return label.withCString { clab in
-                            start_service(cdir, clab, serviceStarted, ctx)
+                    withOptionalCString(localEndpoint) { cendpoint in
+                        withOptionalCString(debugLabel) { clabel in
+                            start_service(cdir, cendpoint, clabel, serviceStarted, ctx)
                         }
-                    } else {
-                        return start_service(cdir, nil, serviceStarted, ctx)
                     }
                 }
             }
@@ -59,6 +73,17 @@ public class OuisyncService {
             let ctx = Unmanaged.passRetained(StopBox(cont)).toOpaque()
             stop_service(handle, serviceStopped, ctx)
         }
+    }
+}
+
+private func withOptionalCString<R>(
+    _ string: String?,
+    _ body: (UnsafePointer<CChar>?) -> R
+) -> R {
+    if let string {
+        return string.withCString { body($0) }
+    } else {
+        return body(nil)
     }
 }
 
@@ -95,5 +120,5 @@ private func serviceResult(_ code: UInt16) -> Result<Void, Error> {
         return .success(())
     }
     let errorCode = OuisyncLibCore.ErrorCode(rawValue: code) ?? .other
-    return .failure(OuisyncLibCore.OuisyncError(errorCode, "service error (code \(code))"))
+    return .failure(OuisyncLibCore.OuisyncError.dispatch(errorCode, "service error (code \(code))"))
 }

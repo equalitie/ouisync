@@ -26,10 +26,18 @@ class Service private constructor(private var handle: Pointer?) {
          *   created automatically. The service requires both read and write access to it.
          * @param debugLabel Optional label used to distinguish mutliple services running in the same
          *   process. Used mainly for testing and debugging the library itself.
+         * @param localEndpoint Optional endpoint the service listens on for local client
+         *   connections. Either a unix domain socket (`"unix:///path/to/socket"`, relative paths are
+         *   resolved against the config dir) or a TCP endpoint with an auth key
+         *   (`"tcp://127.0.0.1:12345?auth_key=<64 hex digits>"`, port 0 picks a random free port).
+         *   If `null`, the endpoint from `<configPath>/local_endpoint.conf` is used, or the platform
+         *   default if there is none. Either way the actual endpoint is written to
+         *   `local_endpoint.conf` so that clients can find it.
          */
         suspend fun start(
             configPath: String,
             debugLabel: String? = null,
+            localEndpoint: String? = null,
         ): Service {
             var handle: Pointer? = null
 
@@ -42,6 +50,7 @@ class Service private constructor(private var handle: Pointer?) {
                 handle =
                     bindings.start_service(
                         configPath,
+                        localEndpoint,
                         debugLabel,
                         handler,
                         null,

@@ -13,6 +13,7 @@ internal interface Bindings : Library {
 
     fun start_service(
         config_dir: String,
+        local_endpoint: String?,
         debug_label: String?,
         callback: StatusCallback,
         callback_context: Pointer?,

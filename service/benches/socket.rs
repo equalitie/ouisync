@@ -290,7 +290,9 @@ mod oui {
 
         async fn create() -> (Reader, Writer, SocketAddr) {
             let temp_dir = TempDir::new().unwrap();
-            let service = Service::init(temp_dir.path().to_owned()).await.unwrap();
+            let service = Service::init(temp_dir.path().to_owned(), None)
+                .await
+                .unwrap();
             let service_runner = ServiceRunner::start(service);
 
             let service_endpoint = service_endpoint(temp_dir.path()).await.unwrap();

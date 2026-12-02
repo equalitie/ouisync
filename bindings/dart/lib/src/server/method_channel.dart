@@ -12,6 +12,7 @@ class MethodChannelServer extends Server {
   MethodChannelServer({
     required super.configPath,
     super.debugLabel,
+    super.localEndpoint,
   }) {
     _channel.setMethodCallHandler(_handleMethodCall);
   }

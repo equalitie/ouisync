@@ -1,4 +1,5 @@
 #include <iostream>
+#include <utility>
 
 #include <boost/asio/detached.hpp>
 #include <boost/asio/spawn.hpp>
@@ -13,6 +14,7 @@ typedef void(Callback)(void* context, ouisync::error::Service);
 // Returns opaque handle which needs to be passed to `stop_service`
 extern "C" void* start_service(
     const char* config_dir,
+    const char* local_endpoint,
     const char* debug_label,
     Callback,
     void* context
@@ -96,9 +98,12 @@ static std::string convert_wstring_to_string(std::wstring const& src) {
 }
 #endif
 
+static void noop_callback(void*, ouisync::error::Service) {}
+
 void Service::start_impl(
     const fs::path& config_dir,
     const char* debug_label,
+    const char* local_endpoint,
     Handler handler
 ) {
     if (is_running()) {
@@ -110,7 +115,18 @@ void Service::start_impl(
     auto start_context = std::make_unique<StartContext>(
         stop_handle_mutex,
         asio::make_work_guard(_exec),
-        std::move(handler)
+        [this, handler = std::move(handler)] (boost::system::error_code ec) mutable {
+            if (ec) {
+                // The service failed to start so there is nothing to stop. Release the stop handle
+                // so the service is not considered running (otherwise the destructor would try to
+                // stop it and wait forever for the stop callback which would never be called).
+                if (auto stop_handle = std::exchange(_stop_handle, nullptr)) {
+                    stop_service(stop_handle, noop_callback, nullptr);
+                }
+            }
+
+            std::move(handler)(ec);
+        }
     );
 
     // First lock
@@ -122,6 +138,7 @@ void Service::start_impl(
         #else
             convert_wstring_to_string(config_dir.native()).c_str(),
         #endif
+        local_endpoint,
         debug_label,
         start_callback,
         start_context.release()

@@ -330,7 +330,7 @@ mod tests {
                 .with_no_client_auth(),
         );
 
-        let mut service = Service::init(config_dir).await.unwrap();
+        let mut service = Service::init(config_dir, None).await.unwrap();
 
         service
             .set_store_dirs(vec![temp_dir.path().join("store")])

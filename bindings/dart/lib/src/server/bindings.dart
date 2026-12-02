@@ -11,11 +11,13 @@ typedef StatusCallback = Void Function(Pointer<Void>, Uint16);
 typedef StartService = Pointer<Void> Function(
   Pointer<Char>,
   Pointer<Char>,
+  Pointer<Char>,
   Pointer<NativeFunction<StatusCallback>>,
   Pointer<Void>,
 );
 
 typedef _StartServiceC = Pointer<Void> Function(
+  Pointer<Char>,
   Pointer<Char>,
   Pointer<Char>,
   Pointer<NativeFunction<StatusCallback>>,

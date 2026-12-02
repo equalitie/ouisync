@@ -10,7 +10,11 @@ import '../../generated/api.g.dart' show ErrorCode, OuisyncException;
 class FfiServer extends Server {
   Pointer<Void> _handle = nullptr;
 
-  FfiServer({required super.configPath, super.debugLabel});
+  FfiServer({
+    required super.configPath,
+    super.debugLabel,
+    super.localEndpoint,
+  });
 
   @override
   Future<void> initLog() async => Bindings.instance.initLog();
@@ -22,6 +26,8 @@ class FfiServer extends Server {
     }
 
     final configPathPtr = configPath.toNativeUtf8(allocator: malloc);
+    final localEndpointPtr =
+        localEndpoint?.toNativeUtf8(allocator: malloc) ?? nullptr;
     final debugLabelPtr =
         debugLabel?.toNativeUtf8(allocator: malloc) ?? nullptr;
 
@@ -33,6 +39,7 @@ class FfiServer extends Server {
     try {
       final handle = Bindings.instance.startService(
         configPathPtr.cast(),
+        localEndpointPtr.cast(),
         debugLabelPtr.cast(),
         callback.nativeFunction,
         nullptr,
@@ -51,6 +58,10 @@ class FfiServer extends Server {
 
       if (debugLabelPtr != nullptr) {
         malloc.free(debugLabelPtr);
+      }
+
+      if (localEndpointPtr != nullptr) {
+        malloc.free(localEndpointPtr);
       }
 
       malloc.free(configPathPtr);

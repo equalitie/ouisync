@@ -238,8 +238,7 @@ mod tests {
     use tracing::Instrument;
 
     use crate::{
-        self as service, LOCAL_ENDPOINT_KEY, LOCAL_ENDPOINT_NAME, Service,
-        config_store::ConfigStore,
+        self as service, LOCAL_ENDPOINT_NAME, Service,
         file::FileHandle,
         protocol::{
             Message, MessageId, ProtocolError, RepositoryHandle, Request, Response, ResponseResult,
@@ -335,11 +334,8 @@ mod tests {
 
         let temp_dir = TempDir::new().unwrap();
         let store_dir = temp_dir.path().join("store");
-        let config_dir = temp_dir.path().join("config");
 
-        // Write the local_endpoint.conf file before initializing the service to force the requested
-        // transport for the API protocol.
-        let local_addr = match local_transport {
+        let local_endpoint = match local_transport {
             LocalTransport::Tcp => LocalEndpoint::Tcp {
                 addr: (Ipv4Addr::LOCALHOST, 0).into(),
                 auth_key: AuthKey::random(),
@@ -348,13 +344,10 @@ mod tests {
                 LocalEndpoint::Unix(Path::new(LOCAL_ENDPOINT_NAME).with_added_extension("sock"))
             }
         };
-        ConfigStore::new(config_dir)
-            .entry(LOCAL_ENDPOINT_KEY)
-            .set(&local_addr)
+
+        let service = Service::init(temp_dir.path().join("config"), Some(local_endpoint))
             .await
             .unwrap();
-
-        let service = Service::init(temp_dir.path().join("config")).await.unwrap();
         let service_endpoint = service.local_endpoint().clone();
         service
             .state()
@@ -388,16 +381,14 @@ mod tests {
 
         // Force TCP transport
         let config_dir = temp_dir.path().join("config");
-        ConfigStore::new(&config_dir)
-            .entry(LOCAL_ENDPOINT_KEY)
-            .set(&LocalEndpoint::Tcp {
-                addr: (Ipv4Addr::LOCALHOST, 0).into(),
-                auth_key: AuthKey::random(),
-            })
+        let local_endpoint = LocalEndpoint::Tcp {
+            addr: (Ipv4Addr::LOCALHOST, 0).into(),
+            auth_key: AuthKey::random(),
+        };
+
+        let service = Service::init(config_dir, Some(local_endpoint))
             .await
             .unwrap();
-
-        let service = Service::init(config_dir).await.unwrap();
 
         let invalid_addr = LocalEndpoint::Tcp {
             addr: match service.local_endpoint() {
@@ -426,7 +417,9 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let store_dir = temp_dir.path().join("store");
 
-        let service = Service::init(temp_dir.path().join("config")).await.unwrap();
+        let service = Service::init(temp_dir.path().join("config"), None)
+            .await
+            .unwrap();
         let service_endpoint = service.local_endpoint().clone();
         service
             .state()
@@ -531,7 +524,7 @@ mod tests {
 
         // Create two separate services (A and B), each with its own client.
         let (endpoint_a, runner_a) = async {
-            let service = Service::init(temp_dir.path().join("config_a"))
+            let service = Service::init(temp_dir.path().join("config_a"), None)
                 .await
                 .unwrap();
             let endpoint = service.local_endpoint().clone();
@@ -548,7 +541,7 @@ mod tests {
         .await;
 
         let (endpoint_b, runner_b) = async {
-            let service = Service::init(temp_dir.path().join("config_b"))
+            let service = Service::init(temp_dir.path().join("config_b"), None)
                 .await
                 .unwrap();
             let endpoint = service.local_endpoint().clone();

@@ -75,16 +75,23 @@ pub struct Service {
 }
 
 impl Service {
-    pub async fn init(config_dir: PathBuf) -> Result<Self, Error> {
+    pub async fn init(
+        config_dir: PathBuf,
+        local_endpoint: Option<LocalEndpoint>,
+    ) -> Result<Self, Error> {
         let config = ConfigStore::new(config_dir);
 
         config_migration::run(&config).await;
 
         let local_endpoint_entry = config.entry(LOCAL_ENDPOINT_KEY);
-        let local_endpoint = match local_endpoint_entry.get().await {
-            Ok(value) => value,
-            Err(ConfigError::NotFound) => default_service_endpoint(),
-            Err(error) => return Err(error.into()),
+        let local_endpoint = if let Some(local_endpoint) = local_endpoint {
+            local_endpoint
+        } else {
+            match local_endpoint_entry.get().await {
+                Ok(value) => value,
+                Err(ConfigError::NotFound) => default_service_endpoint(),
+                Err(error) => return Err(error.into()),
+            }
         };
 
         let local_endpoint = absolutize(local_endpoint, config.dir());
@@ -96,14 +103,15 @@ impl Service {
                 _ => Error::Bind(error),
             })?;
 
-        // The TCP address might change (e.g, when the port was 0 or it was taken) so we need to
-        // write it back to the config so the clients can get the correct one.
-        match local_server.endpoint() {
-            endpoint @ LocalEndpoint::Tcp { .. } => {
-                local_endpoint_entry.set(endpoint).await?;
-            }
-            LocalEndpoint::Unix(_) => (),
-        }
+        // Write the endpoint back to the config. This is useful in these cases:
+        //
+        // 1. The TCP address might change - e.g, when the port was 0 or it was taken, a random port
+        // will be used instead.
+        //
+        // 2. The local endpoint was given explicitly with the `local_endpoint` argument.
+        //
+        // In other cases it's unnecessary but harmless so we do it always for simplicity.
+        local_endpoint_entry.set(local_server.endpoint()).await?;
 
         let resolved_endpoint = local_server.endpoint().clone();
 
@@ -246,16 +254,12 @@ impl Service {
     /// (regardless of the default transport on the current platform).
     #[cfg(test)]
     pub(crate) async fn init_tcp(config_dir: PathBuf) -> Self {
-        ConfigStore::new(config_dir.clone())
-            .entry(LOCAL_ENDPOINT_KEY)
-            .set(&LocalEndpoint::Tcp {
-                addr: (Ipv4Addr::LOCALHOST, 0).into(),
-                auth_key: AuthKey::random(),
-            })
-            .await
-            .unwrap();
+        let local_endpoint = LocalEndpoint::Tcp {
+            addr: (Ipv4Addr::LOCALHOST, 0).into(),
+            auth_key: AuthKey::random(),
+        };
 
-        Self::init(config_dir).await.unwrap()
+        Self::init(config_dir, Some(local_endpoint)).await.unwrap()
     }
 
     fn start_connection(&self, accepted: AcceptedConnection) {
@@ -481,13 +485,10 @@ mod tests {
     /// default transport on the current platform).
     #[cfg(unix)]
     async fn init_unix_service(config_dir: PathBuf) -> Service {
-        ConfigStore::new(config_dir.clone())
-            .entry(LOCAL_ENDPOINT_KEY)
-            .set(&LocalEndpoint::Unix(unix_socket_name()))
+        let local_endpoint = LocalEndpoint::Unix(unix_socket_name());
+        Service::init(config_dir, Some(local_endpoint))
             .await
-            .unwrap();
-
-        Service::init(config_dir).await.unwrap()
+            .unwrap()
     }
 
     // A local client which connects but never authenticates must not block closing the service.
@@ -537,10 +538,12 @@ mod tests {
     async fn already_running() {
         let temp_dir = TempDir::new().unwrap();
 
-        let mut service0 = Service::init(temp_dir.path().join("config")).await.unwrap();
+        let mut service0 = Service::init(temp_dir.path().join("config"), None)
+            .await
+            .unwrap();
 
         assert_matches!(
-            Service::init(temp_dir.path().join("config"))
+            Service::init(temp_dir.path().join("config"), None)
                 .await
                 .map(|_| ()),
             Err(Error::ServiceAlreadyRunning)
@@ -632,21 +635,14 @@ mod tests {
 
         for (configured, expected) in [
             // absolute path
-            (
-                format!("unix://{}", socket_dir.join("a.sock").display()),
-                socket_dir.join("a.sock"),
-            ),
+            (socket_dir.join("a.sock"), socket_dir.join("a.sock")),
             // relative path is resolved against the config dir
-            ("unix://b.sock".to_owned(), config_dir.join("b.sock")),
+            (PathBuf::from("b.sock"), config_dir.join("b.sock")),
         ] {
-            fs::write(
-                config_dir.join("local_endpoint.conf"),
-                serde_json::to_string(&configured).unwrap(),
-            )
-            .await
-            .unwrap();
-
-            let service = Service::init(config_dir.clone()).await.unwrap();
+            let local_endpoint = LocalEndpoint::Unix(configured);
+            let service = Service::init(config_dir.clone(), Some(local_endpoint))
+                .await
+                .unwrap();
             assert_eq!(
                 service.local_endpoint(),
                 &LocalEndpoint::Unix(expected.clone())
@@ -703,7 +699,7 @@ mod tests {
         let mut service0 = init_unix_service(config_dir.clone()).await;
 
         assert_matches!(
-            Service::init(config_dir).await.map(|_| ()),
+            Service::init(config_dir, None).await.map(|_| ()),
             Err(Error::ServiceAlreadyRunning)
         );
 
@@ -853,7 +849,7 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let config_dir = temp_dir.path().join("config");
 
-        let service = Service::init(config_dir.clone()).await.unwrap();
+        let service = Service::init(config_dir.clone(), None).await.unwrap();
 
         let (cert_old, signing_key_old) = gen_cert(Duration::from_hours(24)).await;
         let (cert_new, signing_key_new) = gen_cert(Duration::from_hours(48)).await;

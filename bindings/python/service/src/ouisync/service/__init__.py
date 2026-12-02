@@ -22,7 +22,12 @@ class Service:
         self._handle: int | None = handle
 
     @classmethod
-    async def start(cls, config_path, debug_label: str | None = None) -> "Service":
+    async def start(
+        cls,
+        config_path,
+        debug_label: str | None = None,
+        local_endpoint: str | None = None,
+    ) -> "Service":
         """Starts the service.
 
         `config_path` is the path to the config directory of this service.
@@ -32,10 +37,21 @@ class Service:
         `debug_label` is an optional label used to distinguish multiple
         services running in the same process. Used mainly for testing and
         debugging the library itself.
+
+        `local_endpoint` is an optional endpoint the service listens on for
+        local client connections. It's either a unix domain socket
+        (`"unix:///path/to/socket"`, relative paths are resolved against the
+        config dir) or a TCP endpoint with an auth key
+        (`"tcp://127.0.0.1:12345?auth_key=<64 hex digits>"`, port 0 picks a
+        random free port). If `None`, the endpoint from
+        `<config_path>/local_endpoint.conf` is used, or the platform default
+        if there is none. Either way the actual endpoint is written to
+        `local_endpoint.conf` so that clients can find it.
         """
         error_code, handle = await _invoke(
             bindings().start_service,
             str(config_path).encode(),
+            local_endpoint.encode() if local_endpoint is not None else None,
             debug_label.encode() if debug_label is not None else None,
         )
 

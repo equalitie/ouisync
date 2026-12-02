@@ -15,7 +15,7 @@ pub(crate) async fn run(config_dir: PathBuf, command: ServerCommand) -> Result<(
         migration::migrate_config_dir().await;
     }
 
-    let mut service = Service::init(config_dir).await?;
+    let mut service = Service::init(config_dir, None).await?;
 
     let store_dirs = service.store_dirs();
     let store_dirs = if store_dirs.is_empty() {

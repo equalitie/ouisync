@@ -14,12 +14,12 @@
 namespace asio = boost::asio;
 namespace fs = boost::filesystem;
 
-static void sanity_check(const fs::path& config_dir) {
+static void sanity_check(const fs::path& config_dir, const char* local_endpoint = nullptr) {
     asio::io_context ctx;
 
     asio::spawn(ctx, [&] (asio::yield_context yield) {
         ouisync::Service service(yield.get_executor());
-        service.start(config_dir, nullptr, yield);
+        service.start(config_dir, nullptr, local_endpoint, yield);
 
         auto session = ouisync::Session::connect(config_dir, yield);
         auto store_dirs = session.get_store_dirs(yield);
@@ -78,6 +78,70 @@ BOOST_AUTO_TEST_CASE(sanity_check_unix_custom_path) {
     BOOST_REQUIRE(!fs::exists(config_dir / "local_endpoint.sock"));
 }
 #endif
+
+// Run sanity check with TCP on loopback passed explicitly to `Service::start`.
+BOOST_AUTO_TEST_CASE(sanity_check_tcp_explicit) {
+    auto tempdir = TempDir();
+    auto endpoint = "tcp://127.0.0.1:0?auth_key=" + random_hex(64);
+
+    sanity_check(tempdir.path() / "config", endpoint.c_str());
+}
+
+#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+// Run sanity check with unix domain socket at custom location passed explicitly to
+// `Service::start`.
+BOOST_AUTO_TEST_CASE(sanity_check_unix_explicit) {
+    auto tempdir = TempDir();
+    auto config_dir = tempdir.path() / "config";
+    auto socket_dir = mkdir(tempdir.path() / "sockets");
+    auto endpoint = "unix://" + (socket_dir / "ouisync.sock").string();
+
+    sanity_check(config_dir, endpoint.c_str());
+
+    BOOST_REQUIRE(!fs::exists(config_dir / "local_endpoint.sock"));
+}
+#endif
+
+// Explicitly passed endpoint takes precedence over the one in `local_endpoint.conf`.
+BOOST_AUTO_TEST_CASE(explicit_endpoint_overrides_config) {
+    auto tempdir = TempDir();
+    auto config_dir = mkdir(tempdir.path() / "config");
+
+    // Endpoint in the config file is invalid so the service would fail to start if it used it.
+    fs::ofstream(config_dir / "local_endpoint.conf") << "\"bogus://\"";
+
+    auto endpoint = "tcp://127.0.0.1:0?auth_key=" + random_hex(64);
+    sanity_check(config_dir, endpoint.c_str());
+}
+
+// Starting the service with malformed endpoint must fail.
+BOOST_AUTO_TEST_CASE(start_invalid_endpoint) {
+    auto tempdir = TempDir();
+    auto config_dir = tempdir.path() / "config";
+
+    for (const char* endpoint : {
+        "",
+        "127.0.0.1:0",
+        "bogus://",
+        "tcp://127.0.0.1:0",
+        "tcp://127.0.0.1:0?auth_key=xyz",
+    }) {
+        BOOST_TEST_CONTEXT("endpoint: " << endpoint) {
+            asio::io_context ctx;
+
+            asio::spawn(ctx, [&] (asio::yield_context yield) {
+                ouisync::Service service(yield.get_executor());
+
+                boost::system::error_code ec;
+                service.start(config_dir, nullptr, endpoint, yield[ec]);
+                BOOST_CHECK_EQUAL(ec, ouisync::error::Service::invalid_input);
+                BOOST_CHECK(!service.is_running());
+            }, check_exception);
+
+            ctx.run();
+        }
+    }
+}
 
 // Connecting to TCP service address with missing or zero port must fail.
 BOOST_AUTO_TEST_CASE(connect_tcp_invalid_port) {

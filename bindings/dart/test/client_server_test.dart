@@ -68,6 +68,71 @@ void main() {
         : false,
   );
 
+  // Run sanity check with TCP on loopback passed explicitly to `Server.create`.
+  test(
+    'sanity check tcp explicit',
+    () => _sanityCheck(
+      '${temp.path}/config',
+      localEndpoint: 'tcp://127.0.0.1:0?auth_key=${_randomHex(64)}',
+    ),
+  );
+
+  // Run sanity check with unix domain socket at custom location passed explicitly to
+  // `Server.create`.
+  test(
+    'sanity check unix explicit',
+    () async {
+      final configPath = '${temp.path}/config';
+      final socketDir = await io.Directory('${temp.path}/sockets').create();
+
+      await _sanityCheck(
+        configPath,
+        localEndpoint: 'unix://${socketDir.path}/ouisync.sock',
+      );
+
+      expect(
+        await io.File('$configPath/local_endpoint.sock').exists(),
+        isFalse,
+      );
+    },
+    skip: io.Platform.isWindows
+        ? 'unix domain sockets not supported on windows'
+        : false,
+  );
+
+  // Explicitly passed endpoint takes precedence over the one in `local_endpoint.conf`.
+  test('explicit endpoint overrides config', () async {
+    final configPath = '${temp.path}/config';
+
+    // Endpoint in the config file is invalid so the service would fail to start if it used it.
+    final conf = io.File('$configPath/local_endpoint.conf');
+    await conf.create(recursive: true);
+    await conf.writeAsString(json.encode('bogus://'));
+
+    await _sanityCheck(
+      configPath,
+      localEndpoint: 'tcp://127.0.0.1:0?auth_key=${_randomHex(64)}',
+    );
+  });
+
+  // Starting the service with malformed endpoint must fail.
+  for (final endpoint in [
+    '',
+    '127.0.0.1:0',
+    'bogus://',
+    'tcp://127.0.0.1:0',
+    'tcp://127.0.0.1:0?auth_key=xyz',
+  ]) {
+    test('start invalid endpoint ($endpoint)', () async {
+      final server = Server.create(
+        configPath: '${temp.path}/config',
+        localEndpoint: endpoint,
+      );
+
+      await expectLater(server.start(), throwsA(isA<InvalidInput>()));
+    });
+  }
+
   // Connecting to TCP service address with missing or zero port must fail. The endpoint is read on
   // every connection attempt and an invalid one is retried (the service might not have written the
   // actual port yet), so the error surfaces once the connect timeout expires.
@@ -333,8 +398,11 @@ void main() {
   });
 }
 
-Future<void> _sanityCheck(String configPath) async {
-  final server = Server.create(configPath: configPath);
+Future<void> _sanityCheck(String configPath, {String? localEndpoint}) async {
+  final server = Server.create(
+    configPath: configPath,
+    localEndpoint: localEndpoint,
+  );
   await server.start();
   final client = await Client.connect(configPath: configPath);
 

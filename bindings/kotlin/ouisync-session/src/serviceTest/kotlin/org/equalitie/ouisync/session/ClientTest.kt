@@ -88,6 +88,74 @@ class ClientTest {
     }
 
     @Test
+    fun explicitTcpEndpoint() = runTest {
+        val configDir = File(tempDir, "config")
+        sanityCheck(configDir.path, "tcp://127.0.0.1:0?auth_key=${"00".repeat(32)}")
+    }
+
+    @Test
+    fun explicitUnixEndpoint() = runTest {
+        // Unix domain sockets are not supported by the service on Windows.
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            return@runTest
+        }
+
+        val configDir = File(tempDir, "config")
+        val socketDir = File(tempDir, "sockets").apply { mkdirs() }
+
+        sanityCheck(configDir.path, "unix://${File(socketDir, "ouisync.sock").path}")
+
+        assertFalse(File(configDir, "local_endpoint.sock").exists())
+    }
+
+    // Explicitly passed endpoint takes precedence over the one in `local_endpoint.conf`.
+    @Test
+    fun explicitEndpointOverridesConfig() = runTest {
+        val configDir = File(tempDir, "config").apply { mkdirs() }
+
+        // Endpoint in the config file is invalid so the service would fail to start if it used it.
+        File(configDir, "local_endpoint.conf").writeText("\"bogus://\"")
+
+        sanityCheck(configDir.path, "tcp://127.0.0.1:0?auth_key=${"00".repeat(32)}")
+    }
+
+    @Test
+    fun startInvalidEndpoint() = runTest {
+        val configDir = File(tempDir, "config")
+
+        val endpoints =
+            listOf(
+                "",
+                "127.0.0.1:0",
+                "bogus://",
+                "tcp://127.0.0.1:0",
+                "tcp://127.0.0.1:0?auth_key=xyz",
+            )
+
+        for (endpoint in endpoints) {
+            assertFailsWith<OuisyncException.InvalidInput>("endpoint: $endpoint") {
+                Service.start(configDir.path, localEndpoint = endpoint).stop()
+            }
+        }
+    }
+
+    private suspend fun sanityCheck(configDir: String, localEndpoint: String) {
+        val service = Service.start(configDir, localEndpoint = localEndpoint)
+
+        try {
+            val client = Client.connect(configDir)
+
+            try {
+                assertEquals(Response.Paths(emptyList()), client.invoke(Request.SessionGetStoreDirs))
+            } finally {
+                client.close()
+            }
+        } finally {
+            service.stop()
+        }
+    }
+
+    @Test
     fun connectTcpInvalidPort() = runTest {
         val configDir = File(tempDir, "config").apply { mkdirs() }
         val authKey = "00".repeat(32)

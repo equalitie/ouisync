@@ -191,6 +191,74 @@ private func withFixture(
         }
     }
 
+    // Run sanity check with TCP on loopback passed explicitly to `OuisyncService.start`.
+    @Test func sanityCheckTcpExplicit() async throws {
+        try await withTempDir { tempDir in
+            try await sanityCheck(
+                configDir: tempDir.appendingPathComponent("config").path,
+                localEndpoint: "tcp://127.0.0.1:0?auth_key=\(randomHex(32))"
+            )
+        }
+    }
+
+    // Run sanity check with unix domain socket at custom location passed explicitly to
+    // `OuisyncService.start`.
+    @Test func sanityCheckUnixExplicit() async throws {
+        try await withTempDir { tempDir in
+            let configDir = tempDir.appendingPathComponent("config").path
+            let socketDir = tempDir.appendingPathComponent("sockets").path
+            try FileManager.default.createDirectory(
+                atPath: socketDir,
+                withIntermediateDirectories: true
+            )
+
+            try await sanityCheck(
+                configDir: configDir,
+                localEndpoint: "unix://\(socketDir)/ouisync.sock"
+            )
+
+            #expect(!FileManager.default.fileExists(
+                atPath: (configDir as NSString).appendingPathComponent("local_endpoint.sock")
+            ))
+        }
+    }
+
+    // Explicitly passed endpoint takes precedence over the one in `local_endpoint.conf`.
+    @Test func explicitEndpointOverridesConfig() async throws {
+        try await withTempDir { tempDir in
+            let configDir = tempDir.appendingPathComponent("config").path
+
+            // Endpoint in the config file is invalid so the service would fail to start if it used
+            // it.
+            try writeServiceEndpoint("bogus://", configDir: configDir)
+
+            try await sanityCheck(
+                configDir: configDir,
+                localEndpoint: "tcp://127.0.0.1:0?auth_key=\(randomHex(32))"
+            )
+        }
+    }
+
+    // Starting the service with malformed endpoint must fail.
+    @Test(arguments: [
+        "",
+        "127.0.0.1:0",
+        "bogus://",
+        "tcp://127.0.0.1:0",
+        "tcp://127.0.0.1:0?auth_key=xyz",
+    ])
+    func startInvalidEndpoint(endpoint: String) async throws {
+        try await withTempDir { tempDir in
+            await #expect(throws: OuisyncError.InvalidInput.self) {
+                let service = try await OuisyncService.start(
+                    configDir: tempDir.appendingPathComponent("config").path,
+                    localEndpoint: endpoint
+                )
+                try? await service.stop()
+            }
+        }
+    }
+
     // Connecting to TCP service endpoint with missing or zero port must fail.
     @Test(arguments: ["127.0.0.1", "127.0.0.1:0", "[::1]", "[::1]:0"])
     func connectTcpInvalidPort(endpoint: String) async throws {
@@ -254,8 +322,8 @@ private func withFixture(
     }
 }
 
-private func sanityCheck(configDir: String) async throws {
-    let service = try await OuisyncService.start(configDir: configDir)
+private func sanityCheck(configDir: String, localEndpoint: String? = nil) async throws {
+    let service = try await OuisyncService.start(configDir: configDir, localEndpoint: localEndpoint)
 
     do {
         let session = try await Session.create(configPath: configDir)

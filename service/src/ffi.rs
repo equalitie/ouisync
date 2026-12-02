@@ -26,27 +26,37 @@ use crate::{
 /// # Safety
 ///
 /// - `config_dir` must be safe to pass to [std::ffi::CStr::from_ptr].
+/// - `local_endpoint` must be either null or must be safe to pass to [std::ffi::CStr::from_ptr].
 /// - `debug_label` must be either null or must be safe to pass to [std::ffi::CStr::from_ptr].
 /// - `callback_context` must be either null or it must be safe to access from multiple threads.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn start_service(
     config_dir: *const c_char,
+    local_endpoint: *const c_char,
     debug_label: *const c_char,
     callback: extern "C" fn(*const c_void, ErrorCode),
     callback_context: *const c_void,
 ) -> *mut c_void {
     let config_dir = unsafe { CStr::from_ptr(config_dir) }.to_owned();
+
+    let local_endpoint = if !local_endpoint.is_null() {
+        Some(unsafe { CStr::from_ptr(local_endpoint) }.to_owned())
+    } else {
+        None
+    };
+
     let debug_label = if !debug_label.is_null() {
         Some(unsafe { CStr::from_ptr(debug_label) }.to_owned())
     } else {
         None
     };
+
     let callback = unsafe { Callback::new(callback, callback_context) };
 
     let (stop_tx, stop_rx) = oneshot::channel();
     let stop_tx = Box::into_raw(Box::new(stop_tx)) as _;
 
-    thread::spawn(move || run(config_dir, debug_label, callback, stop_rx));
+    thread::spawn(move || run(config_dir, local_endpoint, debug_label, callback, stop_rx));
 
     stop_tx
 }
@@ -101,6 +111,7 @@ mod callback {
 
 fn run(
     config_dir: CString,
+    local_endpoint: Option<CString>,
     debug_label: Option<CString>,
     on_init: Callback,
     on_stop_rx: oneshot::Receiver<Callback>,
@@ -108,6 +119,23 @@ fn run(
     // Get config dir
     let config_dir = match config_dir.into_string().map_err(Error::from) {
         Ok(config_dir) => config_dir,
+        Err(error) => {
+            on_init.call(error.to_error_code());
+            return;
+        }
+    };
+
+    // Get local endpoint
+    let local_endpoint = match local_endpoint
+        .map(|local_endpoint| {
+            let local_endpoint = local_endpoint.into_string().map_err(Error::from)?;
+            let local_endpoint = local_endpoint.parse().map_err(|_| Error::InvalidArgument)?;
+
+            Ok::<_, Error>(local_endpoint)
+        })
+        .transpose()
+    {
+        Ok(local_endpoint) => local_endpoint,
         Err(error) => {
             on_init.call(error.to_error_code());
             return;
@@ -153,7 +181,7 @@ fn run(
     let service = runtime.block_on(
         async {
             select! {
-                result = Service::init(config_dir.into()) => result,
+                result = Service::init(config_dir.into(), local_endpoint) => result,
                 result = &mut on_stop_rx => {
                     if let Ok(on_stop) = result {
                         on_stop.call(ErrorCode::Ok);
@@ -236,6 +264,7 @@ mod tests {
         let handle = unsafe {
             start_service(
                 config_dir.as_ptr(),
+                ptr::null(),
                 ptr::null(),
                 callback,
                 Box::into_raw(Box::new(tx)) as _,
