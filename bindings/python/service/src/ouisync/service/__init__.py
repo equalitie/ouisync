@@ -56,6 +56,9 @@ class Service:
         )
 
         if error_code != ErrorCode.OK:
+            # The handle must be released even if the service failed to start. The callback is
+            # never invoked in that case.
+            bindings().stop_service(handle, _noop_callback, None)
             raise dispatch_error(error_code)
 
         return cls(handle)
@@ -93,6 +96,11 @@ async def _invoke(func, *args):
     error_code = ErrorCode(await future)
 
     return error_code, return_value
+
+
+@StatusCallback
+def _noop_callback(_context: ctypes.c_void_p, _error_code: int):
+    pass
 
 
 def _resolve(future: asyncio.Future, error_code: int):

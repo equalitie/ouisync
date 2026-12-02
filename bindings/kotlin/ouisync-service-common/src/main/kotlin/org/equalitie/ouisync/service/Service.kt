@@ -44,19 +44,26 @@ class Service private constructor(private var handle: Pointer?) {
             // Store the handler in a variable to ensure it's not garbage collected prematurely.
             var handler: CoroutineHandler? = null
 
-            suspendCancellableCoroutine<Unit> { cont ->
-                handler = CoroutineHandler(cont)
+            try {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    handler = CoroutineHandler(cont)
 
-                handle =
-                    bindings.start_service(
-                        configPath,
-                        localEndpoint,
-                        debugLabel,
-                        handler,
-                        null,
-                    )
+                    handle =
+                        bindings.start_service(
+                            configPath,
+                            localEndpoint,
+                            debugLabel,
+                            handler,
+                            null,
+                        )
 
-                cont.invokeOnCancellation { bindings.stop_service(handle, NoopHandler, null) }
+                    cont.invokeOnCancellation { bindings.stop_service(handle, NoopHandler, null) }
+                }
+            } catch (e: OuisyncException) {
+                // The handle must be released even if the service failed to start. The callback is
+                // never invoked in that case.
+                bindings.stop_service(handle!!, NoopHandler, null)
+                throw e
             }
 
             return Service(handle)

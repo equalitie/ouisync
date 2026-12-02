@@ -21,7 +21,9 @@ use crate::{
 /// status of the service initialization. If this is `Ok`, the service has been initialized
 /// successfully and is ready to accept client connections.
 ///
-/// Returns an opaque handle which must be passed to [ouisync_stop] to terminate the service.
+/// Returns an opaque handle which must be passed to [stop_service] to terminate the service. This
+/// must be done even if the initialization fails, in order to release the resources associated with
+/// the handle. In that case the `stop_service` callback is never invoked.
 ///
 /// # Safety
 ///
@@ -67,8 +69,8 @@ pub unsafe extern "C" fn start_service(
 ///
 /// # Safety
 ///
-/// - `handle must have been obtained by calling `ouisync_start` and it must not have already been
-/// passed to `ouisync_stop`.
+/// - `handle` must have been obtained by calling `start_service` and it must not have already been
+/// passed to `stop_service`.
 /// - `callback_context` must be either null of it must be safe to access from multiple threads.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn stop_service(

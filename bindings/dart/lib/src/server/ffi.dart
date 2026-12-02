@@ -51,6 +51,14 @@ class FfiServer extends Server {
       if (errorCode == ErrorCode.ok) {
         _handle = handle;
       } else {
+        // The handle must be released even if the service failed to start. The callback is never
+        // invoked in that case.
+        Bindings.instance.stopService(
+          handle,
+          Pointer.fromFunction<StatusCallback>(_noopCallback),
+          nullptr,
+        );
+
         throw OuisyncException(errorCode);
       }
     } finally {
@@ -101,3 +109,5 @@ class FfiServer extends Server {
     }
   }
 }
+
+void _noopCallback(Pointer<Void> context, int errorCode) {}
