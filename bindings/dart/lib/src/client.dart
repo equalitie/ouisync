@@ -316,14 +316,20 @@ final class _ServiceEndpoint {
 }
 
 Future<_ServiceEndpoint> _readServiceEndpoint(String dir) async {
-  final unixSocket = File('$dir/local_endpoint.sock');
-  if (await unixSocket.exists()) {
-    return _ServiceEndpoint(
-      InternetAddress(unixSocket.path, type: InternetAddressType.unix),
-    );
+  // The config file takes precedence over the unix socket in the config dir, because the socket
+  // might be a stale leftover from a previous service run while the current service is listening
+  // somewhere else. The socket is used only by older services which don't write the config file
+  // when listening on it.
+  final conf = File('$dir/local_endpoint.conf');
+  if (!await conf.exists()) {
+    final unixSocket = File('$dir/local_endpoint.sock');
+    if (await unixSocket.exists()) {
+      return _ServiceEndpoint(
+        InternetAddress(unixSocket.path, type: InternetAddressType.unix),
+      );
+    }
   }
 
-  final conf = File('$dir/local_endpoint.conf');
   final content = await conf.readAsString();
 
   final raw = json.decode(content);

@@ -13,12 +13,12 @@ service (started either by `bindings/python/service`, or by an external
 `ouisync` process) over the local control socket. It's plain `asyncio`,
 matching every other binding's async concurrency model.
 
-The socket is a unix domain socket (`<config_dir>/local_endpoint.sock`, authenticated via file
-permissions) when the service exposes one. Otherwise the address is read from
-`<config_dir>/local_endpoint.conf`, which contains either a unix domain socket at a custom location
-(`"unix:///path/to/socket"`, relative paths are resolved against the config dir) or a TCP endpoint
-(usually on loopback, but any IP address works) with an auth key
-(`"tcp://127.0.0.1:12345?auth_key=..."`).
+The endpoint is read from `<config_dir>/local_endpoint.conf`, which contains either a unix domain
+socket (`"unix:///path/to/socket"`, relative paths are resolved against the config dir,
+authenticated via file permissions) or a TCP endpoint (usually on loopback, but any IP address
+works) with an auth key (`"tcp://127.0.0.1:12345?auth_key=..."`). If that file doesn't exist, the
+unix domain socket `<config_dir>/local_endpoint.sock` is used, if it exists (older services don't
+write the config file when listening on it).
 
 ## Regenerating the API surface
 

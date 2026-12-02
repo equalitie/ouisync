@@ -223,6 +223,27 @@ private func withFixture(
         }
     }
 
+    // A leftover socket file in the config dir doesn't shadow the endpoint in
+    // `local_endpoint.conf`.
+    @Test func staleUnixSocketIgnored() async throws {
+        try await withTempDir { tempDir in
+            let configDir = tempDir.appendingPathComponent("config").path
+            try FileManager.default.createDirectory(
+                atPath: configDir,
+                withIntermediateDirectories: true
+            )
+            FileManager.default.createFile(
+                atPath: (configDir as NSString).appendingPathComponent("local_endpoint.sock"),
+                contents: nil
+            )
+
+            try await sanityCheck(
+                configDir: configDir,
+                localEndpoint: "tcp://127.0.0.1:0?auth_key=\(randomHex(32))"
+            )
+        }
+    }
+
     // Explicitly passed endpoint takes precedence over the one in `local_endpoint.conf`.
     @Test func explicitEndpointOverridesConfig() async throws {
         try await withTempDir { tempDir in

@@ -102,6 +102,16 @@ BOOST_AUTO_TEST_CASE(sanity_check_unix_explicit) {
 }
 #endif
 
+// A leftover socket file in the config dir doesn't shadow the endpoint in `local_endpoint.conf`.
+BOOST_AUTO_TEST_CASE(stale_unix_socket_ignored) {
+    auto tempdir = TempDir();
+    auto config_dir = mkdir(tempdir.path() / "config");
+    fs::ofstream(config_dir / "local_endpoint.sock");
+
+    auto endpoint = "tcp://127.0.0.1:0?auth_key=" + random_hex(64);
+    sanity_check(config_dir, endpoint.c_str());
+}
+
 // Explicitly passed endpoint takes precedence over the one in `local_endpoint.conf`.
 BOOST_AUTO_TEST_CASE(explicit_endpoint_overrides_config) {
     auto tempdir = TempDir();

@@ -235,11 +235,16 @@ class _TcpEndpoint:
 
 
 def _read_service_endpoint(config_dir: Path) -> _UnixEndpoint | _TcpEndpoint:
-    unix_socket = config_dir / "local_endpoint.sock"
-    if unix_socket.exists():
-        return _UnixEndpoint(unix_socket)
-
+    # The config file takes precedence over the unix socket in the config dir, because the socket
+    # might be a stale leftover from a previous service run while the current service is listening
+    # somewhere else. The socket is used only by older services which don't write the config file
+    # when listening on it.
     conf = config_dir / "local_endpoint.conf"
+    if not conf.exists():
+        unix_socket = config_dir / "local_endpoint.sock"
+        if unix_socket.exists():
+            return _UnixEndpoint(unix_socket)
+
     raw = json.loads(conf.read_text())
     if not isinstance(raw, str):
         raise ValueError(f"invalid service endpoint: {raw!r}")

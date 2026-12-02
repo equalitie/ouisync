@@ -29,9 +29,9 @@ Swift bindings for the [ouisync](https://github.com/equalitie/ouisync) P2P file-
 
 The Rust service owns all state and runs in a background thread. Swift talks to it
 over a local socket using MessagePack-encoded request/response frames. The socket is
-read from the config dir: `local_endpoint.sock` (unix domain socket) if it exists,
-otherwise the endpoint in `local_endpoint.conf` (`"unix://<path>"` or
-`"tcp://<host>:<port>?auth_key=<hex>"`). Every connection starts with API protocol
+read from the config dir: the endpoint in `local_endpoint.conf` (`"unix://<path>"` or
+`"tcp://<host>:<port>?auth_key=<hex>"`) if it exists, otherwise the unix domain socket
+`local_endpoint.sock` (older services don't write the config file when listening on it). Every connection starts with API protocol
 version negotiation; TCP connections then do an HMAC-SHA256 authentication handshake
 (unix sockets rely on file permissions). The generated `Api.swift` file models every
 request and response type; `Client.swift` handles the framing and multiplexing.

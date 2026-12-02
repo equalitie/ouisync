@@ -324,12 +324,18 @@ private enum ServiceEndpoint {
 }
 
 private func readServiceEndpoint(configDir: String) throws -> ServiceEndpoint {
-    let unixSocket = (configDir as NSString).appendingPathComponent("local_endpoint.sock")
-    if FileManager.default.fileExists(atPath: unixSocket) {
-        return .unix(path: unixSocket)
+    // The config file takes precedence over the unix socket in the config dir, because the socket
+    // might be a stale leftover from a previous service run while the current service is listening
+    // somewhere else. The socket is used only by older services which don't write the config file
+    // when listening on it.
+    let confFile = (configDir as NSString).appendingPathComponent("local_endpoint.conf")
+    if !FileManager.default.fileExists(atPath: confFile) {
+        let unixSocket = (configDir as NSString).appendingPathComponent("local_endpoint.sock")
+        if FileManager.default.fileExists(atPath: unixSocket) {
+            return .unix(path: unixSocket)
+        }
     }
 
-    let confFile = (configDir as NSString).appendingPathComponent("local_endpoint.conf")
     let confData = try Data(contentsOf: URL(fileURLWithPath: confFile))
 
     guard let raw = try? JSONDecoder().decode(String.self, from: confData) else {

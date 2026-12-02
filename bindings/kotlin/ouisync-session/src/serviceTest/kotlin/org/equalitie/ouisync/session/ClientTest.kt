@@ -108,6 +108,16 @@ class ClientTest {
         assertFalse(File(configDir, "local_endpoint.sock").exists())
     }
 
+    // A leftover socket file in the config dir doesn't shadow the endpoint in
+    // `local_endpoint.conf`.
+    @Test
+    fun staleUnixSocketIgnored() = runTest {
+        val configDir = File(tempDir, "config").apply { mkdirs() }
+        File(configDir, "local_endpoint.sock").createNewFile()
+
+        sanityCheck(configDir.path, "tcp://127.0.0.1:0?auth_key=${"00".repeat(32)}")
+    }
+
     // Explicitly passed endpoint takes precedence over the one in `local_endpoint.conf`.
     @Test
     fun explicitEndpointOverridesConfig() = runTest {

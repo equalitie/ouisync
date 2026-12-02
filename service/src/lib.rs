@@ -406,18 +406,29 @@ async fn rebind_local_server(endpoint: LocalEndpoint, config: &ConfigStore) -> L
 }
 
 /// Returns the endpoint for establishing local connection to the service.
+///
+/// The endpoint is read from the config file. If it doesn't exist (services prior to the explicit
+/// local endpoint support didn't write it when using unix domain socket) falls back to the default
+/// unix socket in the config dir, if it exists. The config file takes precedence because the socket
+/// file might be a stale leftover from a previous service run (e.g. if it crashed) while the
+/// current service is listening somewhere else.
 pub async fn service_endpoint(config_dir: &Path) -> Result<LocalEndpoint, ClientError> {
-    let unix_path = config_dir.join(unix_socket_name());
+    match ConfigStore::new(config_dir)
+        .entry(LOCAL_ENDPOINT_KEY)
+        .get()
+        .await
+    {
+        Ok(endpoint) => Ok(absolutize(endpoint, config_dir)),
+        Err(ConfigError::NotFound) => {
+            let unix_path = config_dir.join(unix_socket_name());
 
-    if fs::try_exists(&unix_path).await? {
-        Ok(LocalEndpoint::Unix(unix_path))
-    } else {
-        ConfigStore::new(config_dir)
-            .entry(LOCAL_ENDPOINT_KEY)
-            .get()
-            .await
-            .map(|addr| absolutize(addr, config_dir))
-            .map_err(ClientError::InvalidEndpoint)
+            if fs::try_exists(&unix_path).await? {
+                Ok(LocalEndpoint::Unix(unix_path))
+            } else {
+                Err(ClientError::InvalidEndpoint(ConfigError::NotFound))
+            }
+        }
+        Err(error) => Err(ClientError::InvalidEndpoint(error)),
     }
 }
 
@@ -687,6 +698,60 @@ mod tests {
 
         service = runner.stop().await;
         service.close().await;
+    }
+
+    // A unix socket left behind in the config dir doesn't shadow the endpoint the service actually
+    // listens on.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn service_endpoint_ignores_stale_unix_socket() {
+        let temp_dir = TempDir::new().unwrap();
+        let config_dir = temp_dir.path().join("config");
+        let socket_path = config_dir.join(unix_socket_name());
+
+        fs::create_dir_all(&config_dir).await.unwrap();
+        drop(std::os::unix::net::UnixListener::bind(&socket_path).unwrap());
+
+        let service = Service::init_tcp(config_dir.clone()).await;
+        let expected = service.local_endpoint().clone();
+        let runner = ServiceRunner::start(service);
+
+        let endpoint = service_endpoint(&config_dir).await.unwrap();
+        assert_eq!(endpoint, expected);
+
+        transport::local::connect(&endpoint)
+            .await
+            .expect("failed to connect");
+
+        runner.stop().await.close().await;
+    }
+
+    // Without the config file, the endpoint falls back to the unix socket in the config dir.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn service_endpoint_falls_back_to_unix_socket() {
+        let temp_dir = TempDir::new().unwrap();
+        let config_dir = temp_dir.path().join("config");
+        let socket_path = config_dir.join(unix_socket_name());
+
+        fs::create_dir_all(&config_dir).await.unwrap();
+        let _listener = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
+
+        assert_eq!(
+            service_endpoint(&config_dir).await.unwrap(),
+            LocalEndpoint::Unix(socket_path)
+        );
+    }
+
+    // Neither the config file nor the unix socket exist.
+    #[tokio::test]
+    async fn service_endpoint_missing() {
+        let temp_dir = TempDir::new().unwrap();
+
+        assert_matches!(
+            service_endpoint(temp_dir.path()).await,
+            Err(ClientError::InvalidEndpoint(ConfigError::NotFound))
+        );
     }
 
     // The socket file of a running service is not considered stale.

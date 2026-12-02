@@ -100,6 +100,18 @@ void main() {
         : false,
   );
 
+  // A leftover socket file in the config dir doesn't shadow the endpoint in
+  // `local_endpoint.conf`.
+  test('stale unix socket ignored', () async {
+    final configPath = '${temp.path}/config';
+    await io.File('$configPath/local_endpoint.sock').create(recursive: true);
+
+    await _sanityCheck(
+      configPath,
+      localEndpoint: 'tcp://127.0.0.1:0?auth_key=${_randomHex(64)}',
+    );
+  });
+
   // Explicitly passed endpoint takes precedence over the one in `local_endpoint.conf`.
   test('explicit endpoint overrides config', () async {
     final configPath = '${temp.path}/config';

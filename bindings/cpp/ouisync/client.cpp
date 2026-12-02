@@ -519,17 +519,23 @@ ServiceEndpoint parse_tcp_service_endpoint(std::string_view raw) {
 
 static
 ServiceEndpoint read_service_endpoint(const boost::filesystem::path& config_dir_path) {
+    // The config file takes precedence over the unix socket in the config dir, because the socket
+    // might be a stale leftover from a previous service run while the current service is listening
+    // somewhere else. The socket is used only by older services which don't write the config file
+    // when listening on it.
+    boost::filesystem::path conf_path = config_dir_path / "local_endpoint.conf";
+
 #if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
-    boost::filesystem::path unix_socket_path = config_dir_path / "local_endpoint.sock";
-    if (boost::filesystem::exists(unix_socket_path)) {
-        return ServiceEndpoint {
-            asio::local::stream_protocol::endpoint(unix_socket_path.string()),
-            std::nullopt,
-        };
+    if (!boost::filesystem::exists(conf_path)) {
+        boost::filesystem::path unix_socket_path = config_dir_path / "local_endpoint.sock";
+        if (boost::filesystem::exists(unix_socket_path)) {
+            return ServiceEndpoint {
+                asio::local::stream_protocol::endpoint(unix_socket_path.string()),
+                std::nullopt,
+            };
+        }
     }
 #endif
-
-    boost::filesystem::path conf_path = config_dir_path / "local_endpoint.conf";
     std::ifstream conf_file;
     conf_file.open(conf_path);
 

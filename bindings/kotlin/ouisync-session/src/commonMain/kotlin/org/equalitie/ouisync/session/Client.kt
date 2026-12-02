@@ -353,12 +353,18 @@ private suspend fun Socket.writeAll(buffer: ByteBuffer) {
 private data class ServiceEndpoint(val address: SocketAddress, val authKey: ByteArray?)
 
 private fun readServiceEndpoint(configDir: String): ServiceEndpoint {
-    val unixSocket = File(configDir, "local_endpoint.sock")
-    if (unixSocket.exists()) {
-        return ServiceEndpoint(SocketAddress.Unix(unixSocket.path), null)
+    // The config file takes precedence over the unix socket in the config dir, because the socket
+    // might be a stale leftover from a previous service run while the current service is listening
+    // somewhere else. The socket is used only by older services which don't write the config file
+    // when listening on it.
+    val conf = File(configDir, "local_endpoint.conf")
+    if (!conf.exists()) {
+        val unixSocket = File(configDir, "local_endpoint.sock")
+        if (unixSocket.exists()) {
+            return ServiceEndpoint(SocketAddress.Unix(unixSocket.path), null)
+        }
     }
 
-    val conf = File(configDir, "local_endpoint.conf")
     val raw = Json.decodeFromString<String>(conf.readText())
 
     if (raw.startsWith(UNIX_SCHEME)) {

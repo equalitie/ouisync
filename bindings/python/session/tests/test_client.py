@@ -74,6 +74,18 @@ async def test_sanity_check_unix_explicit(tmp_path, socket_dir):
     assert not (config_dir / "local_endpoint.sock").exists()
 
 
+# A leftover socket file in the config dir doesn't shadow the endpoint in `local_endpoint.conf`.
+async def test_stale_unix_socket_ignored(tmp_path):
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (config_dir / "local_endpoint.sock").touch()
+
+    await _sanity_check(
+        config_dir,
+        local_endpoint=f"tcp://127.0.0.1:0?auth_key={secrets.token_hex(32)}",
+    )
+
+
 # Explicitly passed endpoint takes precedence over the one in `local_endpoint.conf`.
 async def test_explicit_endpoint_overrides_config(tmp_path):
     config_dir = tmp_path / "config"
