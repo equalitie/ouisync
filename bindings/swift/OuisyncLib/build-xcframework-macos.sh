@@ -3,10 +3,10 @@
 # Run this once before `swift test` or opening the package in Xcode.
 set -euo pipefail
 
-CARGO_BIN="${CARGO_HOME:-$HOME/.cargo}/bin"
-export PATH="$CARGO_BIN:$PATH"
-CARGO="$CARGO_BIN/cargo"
-CBINDGEN="$CARGO_BIN/cbindgen"
+# Prefer the rustup-managed tools (Xcode build phases run with a minimal PATH)
+# but don't assume cargo lives there: e.g. on the GitHub macOS runners rustup is
+# installed elsewhere and only `cargo install`-ed binaries end up in ~/.cargo/bin.
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../../" && pwd)"
@@ -27,7 +27,7 @@ cd "$PROJECT_ROOT"
 export MACOSX_DEPLOYMENT_TARGET=13.0
 for TARGET in "${TARGETS[@]}"; do
     echo "==> Building ouisync-service for $TARGET..."
-    "$CARGO" build --package ouisync-service --release --target "$TARGET"
+    cargo build --package ouisync-service --release --target "$TARGET"
 done
 
 ARM64_LIB="$BUILD_DIR/aarch64-apple-darwin/release/libouisync_service.a"
@@ -39,7 +39,7 @@ lipo -create "$ARM64_LIB" "$X86_64_LIB" -output "$LIB"
 
 echo "==> Generating bindings header..."
 mkdir -p "$INCLUDE"
-"$CBINDGEN" --lang C \
+cbindgen --lang C \
     --crate ouisync-service \
     --config service/cbindgen.toml \
     > "$INCLUDE/bindings.h"
