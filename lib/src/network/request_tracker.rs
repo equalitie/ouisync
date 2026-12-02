@@ -14,6 +14,7 @@ use crate::{
 };
 use portable_atomic::{AtomicUsize, Ordering};
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet, hash_map::Entry},
     fmt, iter, mem,
     sync::Arc,
@@ -559,8 +560,8 @@ impl Worker {
             return;
         };
 
-        for (_, node_key) in client_state.requests {
-            self.cancel_request(client_id, node_key, None);
+        for (_, request) in client_state.requests {
+            self.cancel_request(client_id, request.node_key, None);
         }
     }
 
@@ -576,12 +577,9 @@ impl Worker {
         request_key: MessageKey,
         permit: OwnedSemaphorePermit,
     ) -> Option<PendingRequest> {
-        let node_key = self
-            .clients
-            .get(&client_id)?
-            .requests
-            .get(&request_key)
-            .copied()?;
+        let request = self.clients.get(&client_id)?.requests.get(&request_key)?;
+        request.queued.set(false);
+        let node_key = request.node_key;
         let node = self.requests.get_mut(node_key).expect(BROKEN_INVARIANT);
 
         match node.value_mut() {
@@ -615,7 +613,7 @@ impl Worker {
             .expect(CLIENT_NOT_FOUND)
             .requests
             .get(&request_key)
-            .copied()
+            .map(|request| request.node_key)
         else {
             return;
         };
@@ -662,7 +660,10 @@ impl Worker {
         requests: Vec<CandidateRequest>,
     ) {
         let client_state = self.clients.get(&client_id).expect(CLIENT_NOT_FOUND);
-        let node_key = client_state.requests.get(&request_key).copied();
+        let node_key = client_state
+            .requests
+            .get(&request_key)
+            .map(|request| request.node_key);
 
         let (client_ids, decrement_pending) = if let Some(node_key) = node_key {
             let node = self.requests.get_mut(node_key).expect(BROKEN_INVARIANT);
@@ -722,7 +723,8 @@ impl Worker {
     ) {
         let client_state = self.clients.get_mut(&client_id).expect(CLIENT_NOT_FOUND);
 
-        let Some(node_key) = client_state.requests.remove(&request_key) else {
+        let Some(ClientRequest { node_key, .. }) = client_state.requests.remove(&request_key)
+        else {
             return;
         };
 
@@ -764,10 +766,10 @@ impl Worker {
             .get_mut(&client_id)
             .into_iter()
             .flat_map(|client_state| client_state.requests.iter())
-            .filter(|(_, node_key)| {
+            .filter(|(_, request)| {
                 match self
                     .requests
-                    .get(**node_key)
+                    .get(request.node_key)
                     .expect(BROKEN_INVARIANT)
                     .value()
                 {
@@ -782,7 +784,7 @@ impl Worker {
                     RequestState::Committed | RequestState::Cancelled => unreachable!(),
                 }
             })
-            .map(|(request_key, node_key)| (*request_key, *node_key))
+            .map(|(request_key, request)| (*request_key, request.node_key))
             .collect();
 
         for (request_key, node_key) in requests {
@@ -829,8 +831,11 @@ impl Worker {
         // Reborrow immutably so we can access other entries.
         let client_state = self.clients.get(&client_id).unwrap();
 
-        for (request_key, node_key) in &client_state.requests {
-            let node = self.requests.get_mut(*node_key).expect(BROKEN_INVARIANT);
+        for (request_key, request) in &client_state.requests {
+            let node = self
+                .requests
+                .get_mut(request.node_key)
+                .expect(BROKEN_INVARIANT);
 
             match node.value_mut() {
                 RequestState::Ready { .. } => {
@@ -952,20 +957,20 @@ impl Worker {
             // The request is not yet tracked with this client: start tracking it.
             Entry::Vacant(entry) => {
                 if add_to_client {
-                    entry.insert(node_key);
+                    entry.insert(ClientRequest::new(node_key));
                 }
 
                 (None, true)
             }
             // The request with the same variant is already tracked with this client: do nothing.
-            Entry::Occupied(entry) if *entry.get() == node_key => (None, false),
+            Entry::Occupied(entry) if entry.get().node_key == node_key => (None, false),
             // The request with a different variant is already tracked with this client: cancel the
             // existing request and start trackig the new one.
             Entry::Occupied(mut entry) => {
-                let old_key = *entry.get();
+                let old_key = entry.get().node_key;
 
                 if add_to_client {
-                    entry.insert(node_key);
+                    entry.insert(ClientRequest::new(node_key));
                 } else {
                     entry.remove();
                 }
@@ -1236,7 +1241,7 @@ enum Command {
 
 struct ClientState {
     event_tx: mpsc::UnboundedSender<ClientEvent>,
-    requests: HashMap<MessageKey, GraphKey>,
+    requests: HashMap<MessageKey, ClientRequest>,
     // Number of pending requests tracked for this client. A request is considered "pending" if it
     // is:
     //
@@ -1250,6 +1255,23 @@ struct ClientState {
     choked: bool,
 }
 
+/// A request tracked with a client.
+#[derive(Debug)]
+struct ClientRequest {
+    node_key: GraphKey,
+    // Whether a `ClientEvent::Send` for this request is waiting in the client's event channel.
+    queued: Cell<bool>,
+}
+
+impl ClientRequest {
+    fn new(node_key: GraphKey) -> Self {
+        Self {
+            node_key,
+            queued: Cell::new(false),
+        }
+    }
+}
+
 impl ClientState {
     fn new(event_tx: mpsc::UnboundedSender<ClientEvent>) -> Self {
         Self {
@@ -1261,6 +1283,15 @@ impl ClientState {
     }
 
     fn send(&self, request_key: MessageKey) {
+        // Every unchoke sends all ready requests again. Without this check the unbounded event
+        // channel would gain a duplicate of every ready request per choke/unchoke cycle and grow
+        // without limit during a long sync.
+        if let Some(request) = self.requests.get(&request_key)
+            && request.queued.replace(true)
+        {
+            return;
+        }
+
         self.event_tx.send(ClientEvent::Send(request_key)).ok();
     }
 
@@ -1461,7 +1492,7 @@ fn remove_request_from_clients(
         if let Some(client_state) = clients.get_mut(client_id) {
             match client_state.requests.entry(request_key) {
                 Entry::Occupied(entry) => {
-                    if *entry.get() == node_key {
+                    if entry.get().node_key == node_key {
                         entry.remove();
                     }
                 }
