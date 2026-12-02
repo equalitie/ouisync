@@ -84,24 +84,41 @@ impl Service {
         config_migration::run(&config).await;
 
         let local_endpoint_entry = config.entry(LOCAL_ENDPOINT_KEY);
-        let local_endpoint = if let Some(local_endpoint) = local_endpoint {
-            local_endpoint
+        let (local_endpoint, is_default) = if let Some(local_endpoint) = local_endpoint {
+            (local_endpoint, false)
         } else {
             match local_endpoint_entry.get().await {
-                Ok(value) => value,
-                Err(ConfigError::NotFound) => default_service_endpoint(),
+                Ok(value) => (value, false),
+                Err(ConfigError::NotFound) => (default_service_endpoint(), true),
                 Err(error) => return Err(error.into()),
             }
         };
 
         let local_endpoint = absolutize(local_endpoint, config.dir());
 
-        let local_server = LocalServer::bind(local_endpoint)
-            .await
-            .map_err(|error| match error.kind() {
-                io::ErrorKind::AddrInUse => Error::ServiceAlreadyRunning,
-                _ => Error::Bind(error),
-            })?;
+        let local_server = match LocalServer::bind(local_endpoint).await {
+            Ok(local_server) => Ok(local_server),
+            // The default unix socket path might be too long (e.g. inside a sandboxed app
+            // container). Fall back to TCP in that case. Only do this for the default endpoint -
+            // explicitly configured endpoint fails instead.
+            //
+            // NOTE: Too long path is reported as `InvalidInput` without any more specific
+            // indication (the only other cause of `InvalidInput` is a path containing a null byte
+            // which shouldn't happen here).
+            Err(error) if is_default && error.kind() == io::ErrorKind::InvalidInput => {
+                tracing::debug!(
+                    ?error,
+                    "failed to bind the default unix socket, falling back to TCP"
+                );
+
+                LocalServer::bind(default_service_tcp_endpoint()).await
+            }
+            Err(error) => Err(error),
+        }
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::AddrInUse => Error::ServiceAlreadyRunning,
+            _ => Error::Bind(error),
+        })?;
 
         // Write the endpoint back to the config. This is useful in these cases:
         //
@@ -443,14 +460,18 @@ fn absolutize(addr: LocalEndpoint, config_dir: &Path) -> LocalEndpoint {
 }
 
 fn default_service_endpoint() -> LocalEndpoint {
-    // TODO: use unix sockets on more platforms
-    if cfg!(any(target_os = "linux", target_os = "android")) {
+    // TODO: use unix sockets on windows too
+    if cfg!(unix) {
         LocalEndpoint::Unix(unix_socket_name())
     } else {
-        LocalEndpoint::Tcp {
-            addr: (Ipv4Addr::LOCALHOST, 0).into(),
-            auth_key: AuthKey::random(),
-        }
+        default_service_tcp_endpoint()
+    }
+}
+
+fn default_service_tcp_endpoint() -> LocalEndpoint {
+    LocalEndpoint::Tcp {
+        addr: (Ipv4Addr::LOCALHOST, 0).into(),
+        auth_key: AuthKey::random(),
     }
 }
 
@@ -752,6 +773,90 @@ mod tests {
             service_endpoint(temp_dir.path()).await,
             Err(ClientError::InvalidEndpoint(ConfigError::NotFound))
         );
+    }
+
+    // On unix platforms, the default endpoint is a unix socket in the config dir.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn default_endpoint_unix() {
+        let temp_dir = TempDir::new().unwrap();
+        let config_dir = temp_dir.path().join("config");
+
+        let mut service = Service::init(config_dir.clone(), None).await.unwrap();
+        assert_eq!(
+            service.local_endpoint(),
+            &LocalEndpoint::Unix(config_dir.join(unix_socket_name()))
+        );
+
+        service.close().await;
+    }
+
+    // If the default unix socket path is too long, falls back to TCP.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn default_endpoint_falls_back_to_tcp_if_path_too_long() {
+        let temp_dir = TempDir::new().unwrap();
+        let config_dir = long_config_dir(&temp_dir);
+
+        let service = Service::init(config_dir.clone(), None).await.unwrap();
+        assert_matches!(service.local_endpoint(), LocalEndpoint::Tcp { .. });
+
+        let expected = service.local_endpoint().clone();
+        let runner = ServiceRunner::start(service);
+
+        // The fallback endpoint is written to the config so clients can find it.
+        let endpoint = service_endpoint(&config_dir).await.unwrap();
+        assert_eq!(endpoint, expected);
+
+        transport::local::connect(&endpoint)
+            .await
+            .expect("failed to connect");
+
+        runner.stop().await.close().await;
+    }
+
+    // Explicitly specified unix socket with too long path fails instead of falling back to TCP.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn explicit_unix_endpoint_with_too_long_path() {
+        let temp_dir = TempDir::new().unwrap();
+        let config_dir = long_config_dir(&temp_dir);
+
+        assert_matches!(
+            Service::init(
+                config_dir,
+                Some(LocalEndpoint::Unix(unix_socket_name()))
+            )
+            .await
+            .map(|_| ()),
+            Err(Error::Bind(error)) if error.kind() == io::ErrorKind::InvalidInput
+        );
+    }
+
+    // Unix socket with too long path configured in the config file fails instead of falling back
+    // to TCP.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn configured_unix_endpoint_with_too_long_path() {
+        let temp_dir = TempDir::new().unwrap();
+        let config_dir = long_config_dir(&temp_dir);
+
+        ConfigStore::new(config_dir.clone())
+            .entry(LOCAL_ENDPOINT_KEY)
+            .set(&LocalEndpoint::Unix(unix_socket_name()))
+            .await
+            .unwrap();
+
+        assert_matches!(
+            Service::init(config_dir, None).await.map(|_| ()),
+            Err(Error::Bind(error)) if error.kind() == io::ErrorKind::InvalidInput
+        );
+    }
+
+    /// Config dir whose path is too long for the default unix socket in it.
+    #[cfg(unix)]
+    fn long_config_dir(temp_dir: &TempDir) -> PathBuf {
+        temp_dir.path().join("c".repeat(120))
     }
 
     // The socket file of a running service is not considered stale.

@@ -70,8 +70,8 @@ pub unsafe extern "C" fn start_service(
 /// # Safety
 ///
 /// - `handle` must have been obtained by calling `start_service` and it must not have already been
-/// passed to `stop_service`.
-/// - `callback_context` must be either null of it must be safe to access from multiple threads.
+///   passed to `stop_service`.
+/// - `callback_context` must be either null or it must be safe to access from multiple threads.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn stop_service(
     handle: *mut c_void,
