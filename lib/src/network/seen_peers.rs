@@ -48,9 +48,11 @@ impl SeenPeers {
 
 type RoundId = u64;
 type RefCount = usize;
+type Generation = u64;
 
 struct SeenPeersInner {
     current_round_id: RoundId,
+    next_generation: Generation,
     peers: HashMap<PeerAddr, PeerEntry>,
     rounds: HashMap<RoundId, HashSet<PeerAddr>>,
 }
@@ -59,6 +61,7 @@ impl SeenPeersInner {
     fn new() -> Self {
         Self {
             current_round_id: 0,
+            next_generation: 0,
             peers: HashMap::default(),
             rounds: HashMap::default(),
         }
@@ -109,14 +112,23 @@ impl SeenPeersInner {
             return None;
         };
 
+        let next_generation = &mut self.next_generation;
+
         let PeerEntry {
             ref_count: rc,
             rounds,
             is_seen_tx,
-        } = self.peers.entry(addr).or_insert_with(|| PeerEntry {
-            ref_count: 0,
-            rounds: HashSet::default(),
-            is_seen_tx: watch::channel(()).0,
+            generation,
+        } = self.peers.entry(addr).or_insert_with(|| {
+            let generation = *next_generation;
+            *next_generation += 1;
+
+            PeerEntry {
+                ref_count: 0,
+                rounds: HashSet::default(),
+                is_seen_tx: watch::channel(()).0,
+                generation,
+            }
         });
 
         let is_new = rounds.is_empty();
@@ -136,7 +148,22 @@ impl SeenPeersInner {
             addr,
             seen_peers: Arc::downgrade(ext),
             is_seen_rx: is_seen_tx.subscribe(),
+            generation: *generation,
         })
+    }
+
+    // Returns the entry for the given `SeenPeer`, or `None` if it has been removed by
+    // `SeenPeers::remove` (possibly replaced by a new entry for the same address since).
+    fn entry_for(&self, peer: &SeenPeer) -> Option<&PeerEntry> {
+        self.peers
+            .get(&peer.addr)
+            .filter(|entry| entry.generation == peer.generation)
+    }
+
+    fn entry_for_mut(&mut self, peer: &SeenPeer) -> Option<&mut PeerEntry> {
+        self.peers
+            .get_mut(&peer.addr)
+            .filter(|entry| entry.generation == peer.generation)
     }
 
     fn remove(&mut self, addr: &PeerAddr) {
@@ -152,8 +179,9 @@ impl SeenPeersInner {
 struct PeerEntry {
     ref_count: RefCount,
     rounds: HashSet<RoundId>,
-    // Droping this will cause `on_unseen` to complete.
+    // Droping `self` will cause `on_unseen` to complete.
     is_seen_tx: watch::Sender<()>,
+    generation: Generation,
 }
 
 pub(crate) struct SeenPeer {
@@ -162,6 +190,21 @@ pub(crate) struct SeenPeer {
     // peers as unseen.
     seen_peers: Weak<BlockingRwLock<SeenPeersInner>>,
     is_seen_rx: watch::Receiver<()>,
+    // Identifies the entry this `SeenPeer` belongs to. When the peer is removed using
+    // `SeenPeers::remove` (which, unlike expiry, drops the entry even while `SeenPeer`s for it
+    // exist) and later inserted again, the new entry gets a new generation and the `SeenPeer`s of
+    // the old one stay unseen forever, even though their address is seen again.
+    //
+    // It would be nice if the old `SeenPeer`s became seen again in that case, but their
+    // `on_unseen` has already completed (the removal dropped the `is_seen_tx` they are subscribed
+    // to) and can't be undone, so `addr_if_seen` returning `Some` would contradict it. The old
+    // `SeenPeer`s are also not counted in the new entry's `ref_count`, so they must not touch it
+    // when cloned or dropped.
+    //
+    // Note this applies only to removal. When a peer expires because it hasn't been seen for some
+    // rounds, its entry is kept while any `SeenPeer`s for it exist (only its rounds are cleared), so
+    // `on_unseen` doesn't complete and those `SeenPeer`s become seen again when the peer is.
+    generation: Generation,
 }
 
 impl SeenPeer {
@@ -172,15 +215,13 @@ impl SeenPeer {
     pub(crate) fn addr_if_seen(&self) -> Option<&PeerAddr> {
         let seen_peers = self.seen_peers.upgrade()?;
         let lock = seen_peers.read().unwrap();
-        lock.peers
-            .get(&self.addr)
-            .and_then(|PeerEntry { rounds, .. }| {
-                if rounds.is_empty() {
-                    None
-                } else {
-                    Some(&self.addr)
-                }
-            })
+        lock.entry_for(self).and_then(|PeerEntry { rounds, .. }| {
+            if rounds.is_empty() {
+                None
+            } else {
+                Some(&self.addr)
+            }
+        })
     }
 
     pub(crate) async fn on_unseen(&self) {
@@ -194,7 +235,7 @@ impl Clone for SeenPeer {
             let mut seen_peers = seen_peers.write().unwrap();
 
             // The entry is missing if it's been removed by the `SeenPeers::remove` function.
-            if let Some(entry) = seen_peers.peers.get_mut(&self.addr) {
+            if let Some(entry) = seen_peers.entry_for_mut(self) {
                 entry.ref_count += 1;
             }
         }
@@ -203,6 +244,7 @@ impl Clone for SeenPeer {
             addr: self.addr,
             seen_peers: self.seen_peers.clone(),
             is_seen_rx: self.is_seen_rx.clone(),
+            generation: self.generation,
         }
     }
 }
@@ -234,9 +276,10 @@ impl Drop for SeenPeer {
         let mut seen_peers = seen_peers.write().unwrap();
 
         let mut peers_entry = match seen_peers.peers.entry(self.addr) {
-            Entry::Occupied(entry) => entry,
-            // Removed by the `SeenPeers::remove` function
-            Entry::Vacant(_) => return,
+            Entry::Occupied(entry) if entry.get().generation == self.generation => entry,
+            // Removed by the `SeenPeers::remove` function (and possibly inserted again since, with
+            // a new generation).
+            Entry::Occupied(_) | Entry::Vacant(_) => return,
         };
 
         let PeerEntry { ref_count: rc, .. } = peers_entry.get_mut();
@@ -357,5 +400,36 @@ mod tests {
 
         assert!(peer.addr_if_seen().is_none());
         assert!(peer_clone.addr_if_seen().is_none());
+    }
+
+    // `SeenPeer`s created before a peer was removed must not affect the entry created when the
+    // peer is re-inserted (e.g. a user-provided peer removed and added again while the connection
+    // task for the old one is still running). Otherwise dropping them corrupts the new entry's
+    // ref count and the re-inserted peer becomes unseen.
+    #[test]
+    fn drop_stale_after_reinsert() {
+        let seen_peers = SeenPeers::new();
+        let peer_addr = PeerAddr::Quic((Ipv4Addr::LOCALHOST, 1234).into());
+        let stale_peer = seen_peers.insert(peer_addr).unwrap();
+
+        seen_peers.remove(&peer_addr);
+        let stale_peer_clone = stale_peer.clone();
+
+        let peer = seen_peers.insert(peer_addr).unwrap();
+
+        // The stale `SeenPeer`s stay unseen even though the address is seen again (see the comment
+        // on `SeenPeer::generation`), and so do their clones made after the re-insert.
+        let stale_peer_late_clone = stale_peer.clone();
+
+        assert!(stale_peer.addr_if_seen().is_none());
+        assert!(stale_peer_clone.addr_if_seen().is_none());
+        assert!(stale_peer_late_clone.addr_if_seen().is_none());
+
+        drop(stale_peer);
+        drop(stale_peer_clone);
+        drop(stale_peer_late_clone);
+
+        assert!(peer.addr_if_seen().is_some());
+        assert!(peer.on_unseen().now_or_never().is_none());
     }
 }
