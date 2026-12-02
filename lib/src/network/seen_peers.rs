@@ -6,14 +6,15 @@
 //!
 //! This code solves the problem by giving the networking code a `SeenPeer` structure that
 //! dereferences to `Some(PeerAddr)` for as long as the discovery mechanism "thinks" the peer
-//! is still available, and to `None` once the mechanism hasn't seen the peer for a while.
+//! is still available, and to `None` once the mechanism hasn't seen the peer for a while or once
+//! the mechanism stops (all its `SeenPeers` handles are dropped).
 
 use super::PeerAddr;
 use deadlock::BlockingRwLock;
 use std::{
     collections::{HashMap, HashSet},
     fmt,
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 use tokio::sync::watch;
 
@@ -133,7 +134,7 @@ impl SeenPeersInner {
 
         Some(SeenPeer {
             addr,
-            seen_peers: ext.clone(),
+            seen_peers: Arc::downgrade(ext),
             is_seen_rx: is_seen_tx.subscribe(),
         })
     }
@@ -157,7 +158,9 @@ struct PeerEntry {
 
 pub(crate) struct SeenPeer {
     addr: PeerAddr,
-    seen_peers: Arc<BlockingRwLock<SeenPeersInner>>,
+    // Weak so that dropping the last `SeenPeers` handle drops all the entries, which marks all
+    // peers as unseen.
+    seen_peers: Weak<BlockingRwLock<SeenPeersInner>>,
     is_seen_rx: watch::Receiver<()>,
 }
 
@@ -167,7 +170,8 @@ impl SeenPeer {
     }
 
     pub(crate) fn addr_if_seen(&self) -> Option<&PeerAddr> {
-        let lock = self.seen_peers.read().unwrap();
+        let seen_peers = self.seen_peers.upgrade()?;
+        let lock = seen_peers.read().unwrap();
         lock.peers
             .get(&self.addr)
             .and_then(|PeerEntry { rounds, .. }| {
@@ -186,9 +190,15 @@ impl SeenPeer {
 
 impl Clone for SeenPeer {
     fn clone(&self) -> Self {
-        let mut seen_peers = self.seen_peers.write().unwrap();
-        // Unwrap because if `self` exists, then there must be an entry in `peers` for it.
-        seen_peers.peers.get_mut(&self.addr).unwrap().ref_count += 1;
+        if let Some(seen_peers) = self.seen_peers.upgrade() {
+            let mut seen_peers = seen_peers.write().unwrap();
+
+            // The entry is missing if it's been removed by the `SeenPeers::remove` function.
+            if let Some(entry) = seen_peers.peers.get_mut(&self.addr) {
+                entry.ref_count += 1;
+            }
+        }
+
         Self {
             addr: self.addr,
             seen_peers: self.seen_peers.clone(),
@@ -199,7 +209,7 @@ impl Clone for SeenPeer {
 
 impl PartialEq for SeenPeer {
     fn eq(&self, other: &Self) -> bool {
-        self.addr == other.addr && Arc::ptr_eq(&self.seen_peers, &other.seen_peers)
+        self.addr == other.addr && Weak::ptr_eq(&self.seen_peers, &other.seen_peers)
     }
 }
 
@@ -217,7 +227,11 @@ impl Drop for SeenPeer {
     fn drop(&mut self) {
         use std::collections::hash_map::Entry;
 
-        let mut seen_peers = self.seen_peers.write().unwrap();
+        let Some(seen_peers) = self.seen_peers.upgrade() else {
+            // All `SeenPeers` handles have been dropped.
+            return;
+        };
+        let mut seen_peers = seen_peers.write().unwrap();
 
         let mut peers_entry = match seen_peers.peers.entry(self.addr) {
             Entry::Occupied(entry) => entry,
@@ -249,7 +263,12 @@ impl Drop for SeenPeer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::Ipv4Addr;
+    use futures_util::FutureExt;
+    use std::{
+        mem,
+        net::Ipv4Addr,
+        panic::{self, AssertUnwindSafe},
+    };
 
     #[test]
     fn sanity_checks() {
@@ -286,5 +305,57 @@ mod tests {
         assert!(peer.addr_if_seen().is_none());
 
         let _peer = seen_peers.insert(peer_addr).unwrap();
+    }
+
+    // When a discovery mechanism stops (e.g. a repository's DHT lookup ends because the repository
+    // is no longer shared), it no longer starts new rounds, so its peers would never expire. The
+    // networking code keeps trying to connect to a peer for as long as it's seen, so without this
+    // the peers would be dialled indefinitely.
+    #[test]
+    fn unseen_when_all_handles_dropped() {
+        let seen_peers = SeenPeers::new();
+        let peer_addr = PeerAddr::Quic((Ipv4Addr::LOCALHOST, 1234).into());
+        let peer = seen_peers.insert(peer_addr).unwrap();
+        let peer_clone = peer.clone();
+
+        // Dropping one handle while another one still exists keeps the peer seen.
+        let seen_peers_clone = seen_peers.clone();
+        drop(seen_peers);
+
+        assert!(peer.addr_if_seen().is_some());
+        assert!(peer.on_unseen().now_or_never().is_none());
+
+        // Dropping the last handle makes the peer unseen.
+        drop(seen_peers_clone);
+
+        assert!(peer.addr_if_seen().is_none());
+        assert!(peer.on_unseen().now_or_never().is_some());
+        assert!(peer_clone.addr_if_seen().is_none());
+
+        // Cloning and dropping a peer after that doesn't panic.
+        drop(peer.clone());
+        drop(peer);
+    }
+
+    // `SeenPeers::remove` deletes the peer's entry while `SeenPeer`s for it may still exist (e.g.
+    // a user-provided peer being removed while it's being connected to). Cloning such a
+    // `SeenPeer` must not panic, and the clone must be unseen too.
+    #[test]
+    fn clone_after_remove() {
+        let seen_peers = SeenPeers::new();
+        let peer_addr = PeerAddr::Quic((Ipv4Addr::LOCALHOST, 1234).into());
+        let peer = seen_peers.insert(peer_addr).unwrap();
+
+        seen_peers.remove(&peer_addr);
+
+        let Ok(peer_clone) = panic::catch_unwind(AssertUnwindSafe(|| peer.clone())) else {
+            // The panic poisoned the lock, so dropping `peer` would panic again during unwinding
+            // and abort the whole test binary.
+            mem::forget(peer);
+            panic!("cloning a removed peer panicked");
+        };
+
+        assert!(peer.addr_if_seen().is_none());
+        assert!(peer_clone.addr_if_seen().is_none());
     }
 }
