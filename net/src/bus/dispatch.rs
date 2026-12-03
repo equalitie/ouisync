@@ -9,14 +9,14 @@ use tokio::{
 };
 
 /// Wrapper around `Connection` that allow to establish incoming and outgoing streams that are bound
-/// to a given topic. When the two connected peers establish streams bound to the same topic
-/// (one peer incoming and one peer outgoing), those streams will be connected and will allow
-/// conmmunication between them.
+/// to a given topic. When the two connected peers establish streams bound to the same topic (one
+/// peer incoming and one peer outgoing), those streams will be connected and will allow
+/// communication between them.
 ///
 /// NOTE: incoming streams wait for the corresponding outgoing streams but not the other way around.
 /// That is, if one peer calls `incoming`, it will wait until the other peer calls `outgoing` with
-/// the same topic. However, if one peer calls `outgoing` without the other calling `incoming`
-/// with the same topic, the returned stream will be immediatelly closed.
+/// the same topic. However, if one peer calls `outgoing` without the other calling `incoming` with
+/// the same topic, the returned stream will be immediately closed.
 pub(super) struct Dispatcher {
     connection: Connection,
     registry: Mutex<Registry>,
@@ -39,14 +39,8 @@ impl Dispatcher {
 
         let accept = async {
             loop {
-                let (send_stream, mut recv_stream) = self
-                    .connection
-                    .incoming()
-                    .await
-                    .inspect_err(|error| {
-                        tracing::debug!(?error, "failed to accept incoming stream")
-                    })
-                    .map_err(io::Error::other)?;
+                let (send_stream, mut recv_stream) =
+                    self.connection.incoming().await.map_err(io::Error::other)?;
 
                 let mut buffer = [0; TopicId::SIZE];
                 let topic_id = match recv_stream.read_exact(&mut buffer).await {
@@ -90,12 +84,8 @@ impl Dispatcher {
 
     /// Establish an outgoing stream bound to the given topic.
     pub async fn outgoing(&self, topic_id: TopicId) -> io::Result<(SendStream, RecvStream)> {
-        let (mut send_stream, recv_stream) = self
-            .connection
-            .outgoing()
-            .await
-            .inspect_err(|error| tracing::debug!(?error, "failed to create outgoing stream"))
-            .map_err(io::Error::other)?;
+        let (mut send_stream, recv_stream) =
+            self.connection.outgoing().await.map_err(io::Error::other)?;
 
         send_stream
             .write_all(topic_id.as_bytes())
