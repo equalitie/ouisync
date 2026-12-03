@@ -3,6 +3,7 @@ use super::{
     dht::MIN_DHT_ANNOUNCE_DELAY,
     ip,
     peer_addr::PeerAddr,
+    peer_source::PeerSource,
     seen_peers::SeenPeer,
 };
 use backoff::{ExponentialBackoffBuilder, backoff::Backoff};
@@ -271,7 +272,11 @@ impl Gateway {
         self.stacks.borrow().any_stack_has_failed()
     }
 
-    pub async fn connect_with_retries(&self, peer: &SeenPeer) -> Option<Connection> {
+    pub async fn connect_with_retries(
+        &self,
+        peer: &SeenPeer,
+        source: PeerSource,
+    ) -> Option<Connection> {
         let create_backoff = |max_interval| {
             ExponentialBackoffBuilder::new()
                 .with_initial_interval(Duration::from_millis(200))
@@ -362,12 +367,17 @@ impl Gateway {
                         }
                     }
 
-                    let duration = if error.is_timeout() {
-                        unresponsive_backoff.next_backoff()
-                    } else {
+                    let duration = if !error.is_timeout() {
                         // The peer responded so it's no longer considered unresponsive.
                         unresponsive_backoff = create_backoff(MAX_UNRESPONSIVE_RETRY_INTERVAL);
                         backoff.next_backoff()
+                    } else if source == PeerSource::LocalDiscovery {
+                        // Peers found by local discovery are exempt: they're very likely valid
+                        // because they've just announced themselves, they're forgotten quickly once
+                        // they stop doing so, and the packets stay on the local network.
+                        backoff.next_backoff()
+                    } else {
+                        unresponsive_backoff.next_backoff()
                     };
 
                     match duration {
@@ -1460,10 +1470,12 @@ mod tests {
         let seen_peers = SeenPeers::new();
         let peer = seen_peers.insert(PeerAddr::Quic(peer_addr)).unwrap();
 
+        let connect = gateway.connect_with_retries(&peer, PeerSource::UserProvided);
+
         // Timeout for the whole thing because if the connecting side gives up, the accepting side
         // would wait forever.
         let (connection, _accepted) = time::timeout(Duration::from_secs(10), async {
-            tokio::join!(gateway.connect_with_retries(&peer), async {
+            tokio::join!(connect, async {
                 time::sleep(Duration::from_millis(200)).await;
 
                 gateway
