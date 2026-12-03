@@ -46,7 +46,9 @@ pub const DEFAULT_DHT_ROUTERS: &[&str] = &[
 // BEP5 indicates that "After 15 minutes of inactivity, a node becomes questionable." so try not
 // to get too close to that value to avoid DHT churn. However, too frequent updates may cause
 // other nodes to put us on a blacklist.
-const MIN_DHT_ANNOUNCE_DELAY: Duration = Duration::from_secs(3 * 60);
+// Public only so tests can rely on it.
+#[doc(hidden)]
+pub const MIN_DHT_ANNOUNCE_DELAY: Duration = Duration::from_secs(3 * 60);
 const MAX_DHT_ANNOUNCE_DELAY: Duration = Duration::from_secs(6 * 60);
 
 // Max time to wait for the DHT to bootstrap before starting a lookup on it.
