@@ -1,7 +1,9 @@
 use super::{
     bind_addr::{BindAddr, BindIp, BindPort},
+    dht::MIN_DHT_ANNOUNCE_DELAY,
     ip,
     peer_addr::PeerAddr,
+    peer_source::PeerSource,
     seen_peers::SeenPeer,
 };
 use backoff::{ExponentialBackoffBuilder, backoff::Backoff};
@@ -17,6 +19,7 @@ use net::{
 use portable_atomic::{AtomicU64, Ordering};
 use scoped_task::ScopedJoinHandle;
 use std::{
+    io,
     net::{IpAddr, SocketAddr},
     num::NonZeroU16,
 };
@@ -269,17 +272,24 @@ impl Gateway {
         self.stacks.borrow().any_stack_has_failed()
     }
 
-    pub async fn connect_with_retries(&self, peer: &SeenPeer) -> Option<Connection> {
-        let create_backoff = || {
+    pub async fn connect_with_retries(
+        &self,
+        peer: &SeenPeer,
+        source: PeerSource,
+    ) -> Option<Connection> {
+        let create_backoff = |max_interval| {
             ExponentialBackoffBuilder::new()
                 .with_initial_interval(Duration::from_millis(200))
-                .with_max_interval(Duration::from_secs(10))
+                .with_max_interval(max_interval)
                 // We'll continue trying for as long as `peer.addr().is_some()`.
                 .with_max_elapsed_time(None)
                 .build()
         };
 
-        let mut backoff = create_backoff();
+        // Used when the peer responded but connecting failed anyway.
+        let mut backoff = create_backoff(MAX_RETRY_INTERVAL);
+        // Used when the peer didn't respond at all.
+        let mut unresponsive_backoff = create_backoff(MAX_UNRESPONSIVE_RETRY_INTERVAL);
 
         let mut hole_punching = HolePunching::default();
         let mut prev_conn = Connectivity::Disabled;
@@ -310,7 +320,8 @@ impl Gateway {
                 let next_conn = stacks.connectivity();
 
                 if next_conn.is_less_restrictive_than(prev_conn) {
-                    backoff = create_backoff();
+                    backoff = create_backoff(MAX_RETRY_INTERVAL);
+                    unresponsive_backoff = create_backoff(MAX_UNRESPONSIVE_RETRY_INTERVAL);
                 }
 
                 prev_conn = next_conn;
@@ -356,7 +367,20 @@ impl Gateway {
                         }
                     }
 
-                    match backoff.next_backoff() {
+                    let duration = if !error.is_timeout() {
+                        // The peer responded so it's no longer considered unresponsive.
+                        unresponsive_backoff = create_backoff(MAX_UNRESPONSIVE_RETRY_INTERVAL);
+                        backoff.next_backoff()
+                    } else if source == PeerSource::LocalDiscovery {
+                        // Peers found by local discovery are exempt: they're very likely valid
+                        // because they've just announced themselves, they're forgotten quickly once
+                        // they stop doing so, and the packets stay on the local network.
+                        backoff.next_backoff()
+                    } else {
+                        unresponsive_backoff.next_backoff()
+                    };
+
+                    match duration {
                         Some(duration) => {
                             tracing::trace!(
                                 ?error,
@@ -415,7 +439,30 @@ impl ConnectError {
             ))
         )
     }
+
+    // Whether the peer didn't respond at all.
+    fn is_timeout(&self) -> bool {
+        match self {
+            Self::Quic(quic::Error::Connection(quic::ConnectionError::TimedOut)) => true,
+            // We don't set a TCP connect timeout, so this is the OS one.
+            Self::Tcp(tcp::Error::Io(error)) => error.kind() == io::ErrorKind::TimedOut,
+            _ => false,
+        }
+    }
 }
+
+// Max interval between connection attempts to a peer which responded but connecting to it failed
+// anyway.
+const MAX_RETRY_INTERVAL: Duration = Duration::from_secs(10);
+
+// Max interval between connection attempts to a peer which didn't respond at all (e.g., a stale or
+// fake address). Each attempt sends several QUIC Initial packets, so retrying these too often
+// wastes a lot of data. Retrying is done so we don't have to wait for the discovery mechanism to
+// find the peer again (see `seen_peers`), but the DHT looks for peers only every
+// `MIN_DHT_ANNOUNCE_DELAY` or less often, so retrying at this interval is no slower than that. Hole
+// punching continues in the meantime, keeping our NAT open for the peer to connect to us when it
+// comes online.
+const MAX_UNRESPONSIVE_RETRY_INTERVAL: Duration = MIN_DHT_ANNOUNCE_DELAY;
 
 struct Stacks {
     // Unique id of this set of stacks. Used to detect when the stacks change.
@@ -1423,10 +1470,12 @@ mod tests {
         let seen_peers = SeenPeers::new();
         let peer = seen_peers.insert(PeerAddr::Quic(peer_addr)).unwrap();
 
+        let connect = gateway.connect_with_retries(&peer, PeerSource::UserProvided);
+
         // Timeout for the whole thing because if the connecting side gives up, the accepting side
         // would wait forever.
         let (connection, _accepted) = time::timeout(Duration::from_secs(10), async {
-            tokio::join!(gateway.connect_with_retries(&peer), async {
+            tokio::join!(connect, async {
                 time::sleep(Duration::from_millis(200)).await;
 
                 gateway

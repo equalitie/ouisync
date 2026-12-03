@@ -7,12 +7,18 @@ use self::common::{
     DEFAULT_REPO, Env, Proto, actor, dht::TestDhtContacts, test_timeout, with_test_timeout,
 };
 use assert_matches::assert_matches;
-use ouisync::{Network, PeerInfo, PeerSource, PeerState};
-use std::{collections::HashSet, net::Ipv4Addr, sync::Arc, time::Duration};
+use ouisync::{MIN_DHT_ANNOUNCE_DELAY, Network, PeerAddr, PeerInfo, PeerSource, PeerState};
+use std::{
+    collections::{HashMap, HashSet},
+    net::Ipv4Addr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     net::UdpSocket,
     sync::{Barrier, watch},
-    time,
+    task, time,
+    time::Instant,
 };
 
 #[test]
@@ -284,6 +290,91 @@ fn local_discovery() {
             barrier.wait().await;
         });
     }
+}
+
+// A peer which never responds should be dialled only rarely, so that unreachable addresses (stale,
+// fake, ...) don't cause a constant stream of connection attempts.
+//
+// Each attempt sends ~9 QUIC Initial packets of 1228 bytes on the wire (~11 KB) before it times
+// out. Dialling an unresponsive peer every ~30 seconds (120 attempts per hour) costs ~1.3 MB per
+// hour per peer. With 40 such peers that's ~12 packets/s, ~120 kbit/s of upload, ~53 MB per hour
+// or ~1.3 GB per day, for as long as the peers keep being discovered.
+#[test]
+fn unresponsive_peer_dialled_rarely() {
+    let mut env = Env::new();
+
+    env.actor("alice", async move {
+        let network = actor::create_network(Proto::Quic).await;
+
+        // A peer which never responds. Record when each connection attempt (identified by the
+        // destination connection id of its QUIC Initial packets) starts.
+        let dead_socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let dead_addr = PeerAddr::Quic(dead_socket.local_addr().unwrap());
+        let attempts = Arc::new(Mutex::new(HashMap::new()));
+
+        let _reader = task::spawn({
+            let attempts = attempts.clone();
+
+            async move {
+                let mut buffer = vec![0; 65536];
+
+                loop {
+                    let (len, _) = dead_socket.recv_from(&mut buffer).await.unwrap();
+
+                    if let Some(dcid) = quic_initial_dcid(&buffer[..len]) {
+                        attempts
+                            .lock()
+                            .unwrap()
+                            .entry(dcid.to_vec())
+                            .or_insert_with(Instant::now);
+                    }
+                }
+            }
+        });
+
+        // Simulated time so the test doesn't take as long as the retry intervals.
+        time::pause();
+        let start = Instant::now();
+
+        network.add_user_provided_peer(&dead_addr);
+
+        // Skip the start, where the attempts are expected to be frequent, then count the attempts in
+        // the window.
+        let window_start = start + Duration::from_secs(30 * 60);
+        let window = Duration::from_secs(30 * 60);
+        time::sleep_until(window_start + window).await;
+
+        let count = attempts
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|started| **started >= window_start)
+            .count();
+
+        // The attempts should be at most `MIN_DHT_ANNOUNCE_DELAY` apart, minus the randomization of
+        // the retry intervals (up to 50%).
+        let max_count =
+            (window.as_secs_f64() / (MIN_DHT_ANNOUNCE_DELAY.as_secs_f64() * 0.5)) as usize + 1;
+
+        assert!(
+            count <= max_count,
+            "too many connection attempts: {count} (max {max_count})"
+        );
+    });
+}
+
+// Returns the destination connection id of a QUIC Initial packet, or `None` if the packet is not a
+// QUIC Initial.
+fn quic_initial_dcid(packet: &[u8]) -> Option<&[u8]> {
+    let first = *packet.first()?;
+
+    // Long header with packet type Initial.
+    if first & 0x80 == 0 || (first & 0x30) >> 4 != 0 {
+        return None;
+    }
+
+    let dcid_len = *packet.get(5)? as usize;
+    packet.get(6..6 + dcid_len)
 }
 
 #[test]

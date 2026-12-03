@@ -1071,7 +1071,7 @@ impl Inner {
 
             let socket = match self
                 .gateway
-                .connect_with_retries(&peer)
+                .connect_with_retries(&peer, source)
                 .instrument(monitor.span().clone())
                 .await
             {
