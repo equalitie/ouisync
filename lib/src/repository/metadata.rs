@@ -858,7 +858,7 @@ mod detail {
         sqlite::{SqliteArguments, SqliteRow},
     };
 
-    type Query<'q> = sqlx::query::Query<'q, Sqlite, SqliteArguments<'q>>;
+    type Query<'q> = sqlx::query::Query<'q, Sqlite, SqliteArguments>;
 
     pub trait Get: Sized {
         fn get(row: &SqliteRow) -> Result<Self, sqlx::Error>;

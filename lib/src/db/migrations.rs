@@ -26,7 +26,7 @@ pub(super) async fn run(pool: &Pool) -> Result<(), Error> {
 
 static MIGRATIONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/db/migrations");
 
-fn get_migration<'a>(file: &'a File<'_>) -> Option<(u32, &'a str)> {
+fn get_migration(file: &'static File<'static>) -> Option<(u32, &'static str)> {
     if !file
         .path()
         .extension()
@@ -47,7 +47,7 @@ fn get_migration<'a>(file: &'a File<'_>) -> Option<(u32, &'a str)> {
     Some((version, sql))
 }
 
-async fn apply(pool: &Pool, dst_version: u32, sql: &str) -> Result<(), Error> {
+async fn apply(pool: &Pool, dst_version: u32, sql: &'static str) -> Result<(), Error> {
     let mut tx = pool.begin_write().await?;
 
     let src_version = get_version(&mut tx).await?;

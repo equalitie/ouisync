@@ -2,7 +2,7 @@ use either::Either;
 use futures_util::{future::BoxFuture, stream::BoxStream};
 use ref_cast::RefCast;
 use sqlx::{
-    Describe, Error, Execute, Executor, Sqlite,
+    Error, Execute, Executor, SqlStr, Sqlite,
     sqlite::{SqliteConnection, SqliteQueryResult, SqliteRow, SqliteStatement, SqliteTypeInfo},
 };
 
@@ -11,47 +11,38 @@ use sqlx::{
 #[repr(transparent)]
 pub struct Connection(pub(super) SqliteConnection);
 
-impl<'t> Executor<'t> for &'t mut Connection {
+impl<'c> Executor<'c> for &'c mut Connection {
     type Database = Sqlite;
 
-    fn fetch_many<'e, 'q: 'e, E>(
+    fn fetch_many<'e, 'q, E>(
         self,
         query: E,
     ) -> BoxStream<'e, Result<Either<SqliteQueryResult, SqliteRow>, Error>>
     where
-        't: 'e,
+        'q: 'e,
+        'c: 'e,
         E: Execute<'q, Sqlite> + 'q,
     {
         self.0.fetch_many(query)
     }
 
-    fn fetch_optional<'e, 'q: 'e, E>(
-        self,
-        query: E,
-    ) -> BoxFuture<'e, Result<Option<SqliteRow>, Error>>
+    fn fetch_optional<'e, 'q, E>(self, query: E) -> BoxFuture<'e, Result<Option<SqliteRow>, Error>>
     where
-        't: 'e,
+        'q: 'e,
+        'c: 'e,
         E: Execute<'q, Sqlite> + 'q,
     {
         self.0.fetch_optional(query)
     }
 
-    fn prepare_with<'e, 'q: 'e>(
+    fn prepare_with<'e>(
         self,
-        sql: &'q str,
+        sql: SqlStr,
         parameters: &'e [SqliteTypeInfo],
-    ) -> BoxFuture<'e, Result<SqliteStatement<'q>, Error>>
+    ) -> BoxFuture<'e, Result<SqliteStatement, Error>>
     where
-        't: 'e,
+        'c: 'e,
     {
         self.0.prepare_with(sql, parameters)
-    }
-
-    #[doc(hidden)]
-    fn describe<'e, 'q: 'e>(self, query: &'q str) -> BoxFuture<'e, Result<Describe<Sqlite>, Error>>
-    where
-        't: 'e,
-    {
-        self.0.describe(query)
     }
 }

@@ -95,7 +95,7 @@ macro_rules! derive_sqlx_traits_for_byte_array_wrapper {
         impl<'q> sqlx::Encode<'q, sqlx::sqlite::Sqlite> for &'q $type {
             fn encode_by_ref(
                 &self,
-                args: &mut Vec<sqlx::sqlite::SqliteArgumentValue<'q>>,
+                args: &mut sqlx::sqlite::SqliteArgumentsBuffer,
             ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
                 sqlx::Encode::<sqlx::sqlite::Sqlite>::encode_by_ref(&(*self).as_ref(), args)
             }
