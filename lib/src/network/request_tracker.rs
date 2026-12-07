@@ -14,7 +14,6 @@ use crate::{
 };
 use portable_atomic::{AtomicUsize, Ordering};
 use std::{
-    cell::Cell,
     collections::{HashMap, HashSet, hash_map::Entry},
     fmt, iter, mem,
     sync::Arc,
@@ -162,7 +161,7 @@ pub(crate) struct RequestTrackerReceiver {
     client_id: ClientId,
     command_tx: CommandSender,
     event_rx: mpsc::UnboundedReceiver<ClientEvent>,
-    // This sempahore limits the number of requests that are `InFlight` or `Received`. This ensures
+    // This semaphore limits the number of requests that are `InFlight` or `Received`. This ensures
     // that we don't send request faster than we are able to process their responses.
     semaphore: Arc<Semaphore>,
 
@@ -303,7 +302,7 @@ pub(super) struct CandidateRequest {
 }
 
 impl CandidateRequest {
-    /// Create new candiate for the given request.
+    /// Create new candidate for the given request.
     pub fn new(payload: Request) -> Self {
         Self {
             payload,
@@ -504,7 +503,7 @@ impl Worker {
             }
             Command::SetTimeout { timeout } => {
                 // Note: for simplicity, the new timeout is be applied to future requests only,
-                // not the ones that've been already scheduled.
+                // not the ones that have been already scheduled.
                 self.flight.set_timeout(timeout);
             }
             Command::HandleInitial { client_id, request } => {
@@ -577,8 +576,12 @@ impl Worker {
         request_key: MessageKey,
         permit: OwnedSemaphorePermit,
     ) -> Option<PendingRequest> {
-        let request = self.clients.get(&client_id)?.requests.get(&request_key)?;
-        request.queued.set(false);
+        let request = self
+            .clients
+            .get_mut(&client_id)?
+            .requests
+            .get_mut(&request_key)?;
+        request.queued = false;
         let node_key = request.node_key;
         let node = self.requests.get_mut(node_key).expect(BROKEN_INVARIANT);
 
@@ -739,7 +742,7 @@ impl Worker {
 
         match node.value_mut() {
             RequestState::Suspended { waiters } => {
-                send(&self.clients, &*waiters, request_key);
+                send(&mut self.clients, &*waiters, request_key);
                 *node.value_mut() = RequestState::Ready {
                     waiters: mem::take(waiters),
                 };
@@ -828,50 +831,76 @@ impl Worker {
 
         client_state.choked = choked;
 
-        // Reborrow immutably so we can access other entries.
-        let client_state = self.clients.get(&client_id).unwrap();
+        // If choking, cancel all in-flight requests of this client and hand them over to the other
+        // waiting clients (if any). If unchoking, send all ready requests of this client.
+        //
+        // To work around the borrow checker, we need to first collect all the requests to be sent,
+        // then send them separately.
+        if choked {
+            let mut requests_to_send = Vec::new();
 
-        for (request_key, request) in &client_state.requests {
-            let node = self
-                .requests
-                .get_mut(request.node_key)
-                .expect(BROKEN_INVARIANT);
+            for (request_key, request) in &client_state.requests {
+                let node = self.requests.get(request.node_key).expect(BROKEN_INVARIANT);
 
-            match node.value_mut() {
-                RequestState::Ready { .. } => {
-                    if choked {
-                        continue;
+                match node.value() {
+                    RequestState::InFlight {
+                        sender_client_id, ..
+                    } => {
+                        if *sender_client_id != client_id {
+                            continue;
+                        }
+
+                        requests_to_send.push((*request_key, request.node_key));
                     }
-
-                    client_state.send(*request_key);
+                    RequestState::Ready { .. }
+                    | RequestState::Received { .. }
+                    | RequestState::Complete { .. }
+                    | RequestState::Suspended { .. } => (),
+                    RequestState::Committed | RequestState::Cancelled => unreachable!(),
                 }
-                RequestState::InFlight {
-                    sender_client_id,
+            }
+
+            for (request_key, node_key) in requests_to_send {
+                let node = self.requests.get_mut(node_key).expect(BROKEN_INVARIANT);
+
+                if let RequestState::InFlight {
                     sender_timer_key,
                     waiters,
                     ..
-                } => {
-                    if !choked {
-                        continue;
-                    }
-
-                    if *sender_client_id != client_id {
-                        continue;
-                    }
-
-                    self.flight.cancel(*request_key, *sender_timer_key, None);
+                } = node.value_mut()
+                {
+                    self.flight.cancel(request_key, *sender_timer_key, None);
 
                     let mut waiters = mem::take(waiters);
                     waiters.insert(client_id);
 
-                    send(&self.clients, &waiters, *request_key);
+                    send(&mut self.clients, &waiters, request_key);
 
                     *node.value_mut() = RequestState::Ready { waiters };
+                } else {
+                    unreachable!();
                 }
-                RequestState::Received { .. }
-                | RequestState::Complete { .. }
-                | RequestState::Suspended { .. } => (),
-                RequestState::Committed | RequestState::Cancelled => unreachable!(),
+            }
+        } else {
+            let mut requests_to_send = Vec::with_capacity(client_state.requests.len());
+
+            for (request_key, request) in &client_state.requests {
+                let node = self.requests.get(request.node_key).expect(BROKEN_INVARIANT);
+
+                match node.value() {
+                    RequestState::Ready { .. } => {
+                        requests_to_send.push(*request_key);
+                    }
+                    RequestState::InFlight { .. }
+                    | RequestState::Received { .. }
+                    | RequestState::Complete { .. }
+                    | RequestState::Suspended { .. } => (),
+                    RequestState::Committed | RequestState::Cancelled => unreachable!(),
+                }
+            }
+
+            for request_key in requests_to_send {
+                client_state.send(request_key);
             }
         }
     }
@@ -965,7 +994,7 @@ impl Worker {
             // The request with the same variant is already tracked with this client: do nothing.
             Entry::Occupied(entry) if entry.get().node_key == node_key => (None, false),
             // The request with a different variant is already tracked with this client: cancel the
-            // existing request and start trackig the new one.
+            // existing request and start tracking the new one.
             Entry::Occupied(mut entry) => {
                 let old_key = entry.get().node_key;
 
@@ -985,7 +1014,7 @@ impl Worker {
             match node.value_mut() {
                 RequestState::Ready { waiters } => {
                     client_state.increment_pending();
-                    send(&self.clients, iter::once(&client_id), request_key);
+                    send(&mut self.clients, iter::once(&client_id), request_key);
                     waiters.insert(client_id);
                 }
                 RequestState::Suspended { waiters }
@@ -1001,7 +1030,7 @@ impl Worker {
 
                     match initial_state {
                         InitialRequestState::Ready => {
-                            send(&self.clients, iter::once(&client_id), request_key);
+                            send(&mut self.clients, iter::once(&client_id), request_key);
 
                             *node.value_mut() = RequestState::Ready {
                                 waiters: [client_id].into_iter().collect(),
@@ -1119,7 +1148,7 @@ impl Worker {
         };
 
         if let Some(waiters) = waiters.filter(|waiters| !waiters.is_empty()) {
-            send(&self.clients, &*waiters, request_key);
+            send(&mut self.clients, &*waiters, request_key);
             *node.value_mut() = RequestState::Ready {
                 waiters: mem::take(waiters),
             };
@@ -1260,14 +1289,14 @@ struct ClientState {
 struct ClientRequest {
     node_key: GraphKey,
     // Whether a `ClientEvent::Send` for this request is waiting in the client's event channel.
-    queued: Cell<bool>,
+    queued: bool,
 }
 
 impl ClientRequest {
     fn new(node_key: GraphKey) -> Self {
         Self {
             node_key,
-            queued: Cell::new(false),
+            queued: false,
         }
     }
 }
@@ -1282,14 +1311,16 @@ impl ClientState {
         }
     }
 
-    fn send(&self, request_key: MessageKey) {
+    fn send(&mut self, request_key: MessageKey) {
         // Every unchoke sends all ready requests again. Without this check the unbounded event
         // channel would gain a duplicate of every ready request per choke/unchoke cycle and grow
         // without limit during a long sync.
-        if let Some(request) = self.requests.get(&request_key)
-            && request.queued.replace(true)
-        {
-            return;
+        if let Some(request) = self.requests.get_mut(&request_key) {
+            if request.queued {
+                return;
+            }
+
+            request.queued = true;
         }
 
         self.event_tx.send(ClientEvent::Send(request_key)).ok();
@@ -1503,12 +1534,12 @@ fn remove_request_from_clients(
 }
 
 fn send<'a>(
-    clients: &'_ HashMap<ClientId, ClientState>,
+    clients: &'_ mut HashMap<ClientId, ClientState>,
     recipients: impl IntoIterator<Item = &'a ClientId>,
     request_key: MessageKey,
 ) {
     for client_id in recipients {
-        let client_state = clients.get(client_id).expect(BROKEN_INVARIANT);
+        let client_state = clients.get_mut(client_id).expect(BROKEN_INVARIANT);
 
         if client_state.choked {
             continue;
