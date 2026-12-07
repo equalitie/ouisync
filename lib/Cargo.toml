@@ -62,10 +62,7 @@ scoped_task = { path = "../scoped_task" }
 serde = { workspace = true }
 serde_bytes = { workspace = true }
 slab = { workspace = true }
-
 sqlx = { workspace = true }
-sqlx-core = { workspace = true }
-
 ssdp-client = "2.0.0"
 state_monitor = { path = "../state_monitor" }
 subtle = { version = "2.5.0", default-features = false, features = ["core_hint_black_box"] }

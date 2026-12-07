@@ -13,24 +13,28 @@ use tracing::{Instrument, Span};
 use deadlock::ExpectShortLifetime;
 use ref_cast::RefCast;
 use sqlx::{
-    AssertSqlSafe, ConnectOptions, Row, SqlitePool,
+    AssertSqlSafe, ConnectOptions, Row, SqlitePool, SqliteTransaction,
     sqlite::{
         Sqlite, SqliteAutoVacuum, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions,
-        SqliteSynchronous, SqliteTransactionManager,
+        SqliteSynchronous,
     },
 };
-use sqlx_core::transaction::TransactionManager;
 use std::{
     fmt, io,
     ops::{Deref, DerefMut},
     panic::Location,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 #[cfg(test)]
 use tempfile::TempDir;
 use thiserror::Error;
-use tokio::{fs, sync::Semaphore, task};
+use tokio::{
+    fs,
+    sync::{OwnedSemaphorePermit, Semaphore},
+    task, time,
+};
 
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -52,6 +56,10 @@ pub struct Pool {
     reads: SqlitePool,
     // Pool with a single writable connection.
     write: SqlitePool,
+    // Additional semaphore guarding the write transaction. This is needed for
+    // `WriteTransaction::commit_and_then` to ensure no other write transaction is started before
+    // the callback completes.
+    write_semaphore: Arc<Semaphore>,
 }
 
 impl Pool {
@@ -97,7 +105,12 @@ impl Pool {
             .connect_with(conn_options.read_only(true))
             .await?;
 
-        Ok(Self { path, reads, write })
+        Ok(Self {
+            path,
+            reads,
+            write,
+            write_semaphore: Arc::new(Semaphore::new(1)),
+        })
     }
 
     /// Return path to the database file.
@@ -117,7 +130,12 @@ impl Pool {
     /// Begin a read-only transaction. See [`ReadTransaction`] for more details.
     #[track_caller]
     pub fn begin_read(&self) -> impl Future<Output = Result<ReadTransaction, sqlx::Error>> + '_ {
-        ReadTransaction::begin(&self.reads, TransactionKind::Read, Location::caller())
+        let location = Location::caller();
+
+        async move {
+            let (tx, _) = ReadTransaction::begin(&self.reads, ReadSemaphore, location).await?;
+            Ok(tx)
+        }
     }
 
     /// Begin a write transaction. See [`WriteTransaction`] for more details.
@@ -126,10 +144,14 @@ impl Pool {
         let location = Location::caller();
 
         async move {
-            Ok(WriteTransaction {
-                inner: ReadTransaction::begin(&self.write, TransactionKind::Write, location)
-                    .await?,
-            })
+            let (inner, permit) = ReadTransaction::begin(
+                &self.write,
+                WriteSemaphore(self.write_semaphore.clone()),
+                location,
+            )
+            .await?;
+
+            Ok(WriteTransaction { inner, permit })
         }
     }
 
@@ -197,6 +219,40 @@ impl fmt::Display for TransactionId {
     }
 }
 
+trait TransactionSemaphore {
+    type Permit;
+    async fn acquire(self) -> Result<Self::Permit, sqlx::Error>;
+    const KIND: &'static str;
+}
+
+struct ReadSemaphore;
+
+impl TransactionSemaphore for ReadSemaphore {
+    type Permit = ();
+
+    async fn acquire(self) -> Result<Self::Permit, sqlx::Error> {
+        Ok(())
+    }
+
+    const KIND: &'static str = "read";
+}
+
+struct WriteSemaphore(Arc<Semaphore>);
+
+impl TransactionSemaphore for WriteSemaphore {
+    type Permit = OwnedSemaphorePermit;
+
+    async fn acquire(self) -> Result<Self::Permit, sqlx::Error> {
+        let permit = time::timeout(ACQUIRE_TIMEOUT, self.0.acquire_owned())
+            .await
+            .map_err(|_| sqlx::Error::PoolTimedOut)?
+            .unwrap(); // unwrap is ok because we never close the semaphore
+        Ok(permit)
+    }
+
+    const KIND: &'static str = "write";
+}
+
 /// Transaction that allows only reading.
 ///
 /// This is useful if one wants to make sure the observed database content doesn't change for the
@@ -205,47 +261,49 @@ impl fmt::Display for TransactionId {
 /// created. A read transaction doesn't need to be committed or rolled back - it's implicitly ended
 /// when the `ReadTransaction` instance drops.
 pub struct ReadTransaction {
-    inner: PoolConnection,
-    closed: bool,
+    inner: SqliteTransaction<'static>,
     id: TransactionId,
-    _span: Span,
+    span: Span,
+    track_lifetime: ExpectShortLifetime,
 }
 
 impl ReadTransaction {
     // Internal
-    async fn begin(
+    async fn begin<S: TransactionSemaphore>(
         pool: &SqlitePool,
-        kind: TransactionKind,
+        semaphore: S,
         location: &'static Location<'static>,
-    ) -> Result<Self, sqlx::Error> {
+    ) -> Result<(Self, S::Permit), sqlx::Error> {
         let id = TransactionId::next();
-        // Create this outside of the "begin" span to prevent keeping it open after its async block
-        // ends.
+
         let track_lifetime = ExpectShortLifetime::new_in(WARN_AFTER_CONNECTION_LIFETIME, location);
 
-        let inner = async {
-            let mut inner = PoolConnection::acquire(pool, track_lifetime).await?;
-            SqliteTransactionManager::begin(&mut inner.inner, None).await?;
-            Ok::<_, sqlx::Error>(inner)
+        let (inner, permit) = async {
+            let permit = semaphore.acquire().await?;
+            let inner = pool.begin().await?;
+            Ok::<_, sqlx::Error>((inner, permit))
         }
-        .instrument(tracing::info_span!(target: "perf", "begin", %id, ?kind, %location))
+        .instrument(tracing::info_span!(target: "perf", "begin", %id, kind = S::KIND, %location))
         .await?;
 
-        Ok(Self {
+        let tx = Self {
             inner,
-            closed: false,
             id,
-            _span: tracing::info_span!(target: "perf", "transaction", %id, ?kind, %location),
-        })
+            span: tracing::info_span!(target: "perf", "transaction", %id, kind = S::KIND, %location),
+            track_lifetime,
+        };
+
+        Ok((tx, permit))
     }
 
     // Internal
-    async fn commit(mut self) -> Result<Committed, sqlx::Error> {
-        SqliteTransactionManager::commit(&mut self.inner.inner)
+    async fn commit(self) -> Result<(Span, ExpectShortLifetime), sqlx::Error> {
+        self.inner
+            .commit()
             .instrument(tracing::info_span!(target: "perf", "commit", id = %self.id))
             .await?;
-        self.closed = true;
-        Ok(Committed(self))
+
+        Ok((self.span, self.track_lifetime))
     }
 
     pub(crate) fn id(&self) -> TransactionId {
@@ -257,13 +315,13 @@ impl Deref for ReadTransaction {
     type Target = Connection;
 
     fn deref(&self) -> &Self::Target {
-        self.inner.deref()
+        Connection::ref_cast(self.inner.deref())
     }
 }
 
 impl DerefMut for ReadTransaction {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.inner.deref_mut()
+        Connection::ref_cast_mut(self.inner.deref_mut())
     }
 }
 
@@ -275,18 +333,6 @@ impl fmt::Debug for ReadTransaction {
 
 impl_executor_by_deref!(ReadTransaction);
 
-impl Drop for ReadTransaction {
-    fn drop(&mut self) {
-        if !self.closed {
-            SqliteTransactionManager::start_rollback(&mut self.inner.inner);
-        }
-    }
-}
-
-// Wrapper for a transaction that's been committed. This allows to delay releasing the underlying
-// connection to the pool while disallowing using the connection to execute any db operations.
-struct Committed(#[allow(dead_code)] ReadTransaction);
-
 /// Transaction that allows both reading and writing.
 ///
 /// At most one task can hold a write transaction at any time. Any other tasks are blocked on
@@ -296,6 +342,7 @@ struct Committed(#[allow(dead_code)] ReadTransaction);
 /// transaction until that transaction is committed however.
 pub struct WriteTransaction {
     inner: ReadTransaction,
+    permit: OwnedSemaphorePermit,
 }
 
 impl WriteTransaction {
@@ -354,12 +401,21 @@ impl WriteTransaction {
         F: FnOnce() -> R + Send + 'static,
         R: Send + 'static,
     {
-        let span = Span::current();
+        let then_span = Span::current();
+        let Self { inner, permit } = self;
 
+        // Run the commit in a spawned task to protect it against cancellation.
         task::spawn(async move {
-            // IMPORTANT: `_committed` must live until `f` completes.
-            let _committed = self.inner.commit().await?;
-            let result = span.in_scope(f);
+            // IMPORTANT: `permit` must not be dropped until `f` completes otherwise another write
+            // transaction could start too early.
+
+            let (tx_span, track_lifetime) = inner.commit().await?;
+            let result = then_span.in_scope(f);
+
+            drop(permit);
+            drop(tx_span);
+            drop(track_lifetime);
+
             Ok(result)
         })
         .await
@@ -388,12 +444,6 @@ impl std::fmt::Debug for WriteTransaction {
 }
 
 impl_executor_by_deref!(WriteTransaction);
-
-#[derive(Clone, Copy, Debug)]
-enum TransactionKind {
-    Read,
-    Write,
-}
 
 #[derive(Debug, Error)]
 pub enum Error {

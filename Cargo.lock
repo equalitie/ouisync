@@ -2995,7 +2995,6 @@ dependencies = [
  "similar-asserts",
  "slab",
  "sqlx",
- "sqlx-core",
  "ssdp-client",
  "state_monitor",
  "subtle",
