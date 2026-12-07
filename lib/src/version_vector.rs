@@ -4,7 +4,7 @@ use sqlx::{
     Decode, Encode, Sqlite, Type,
     encode::IsNull,
     error::BoxDynError,
-    sqlite::{SqliteArgumentValue, SqliteTypeInfo, SqliteValueRef},
+    sqlite::{SqliteArgumentsBuffer, SqliteTypeInfo, SqliteValueRef},
 };
 use std::{cmp::Ordering, collections::BTreeMap, fmt};
 
@@ -156,10 +156,7 @@ impl Type<Sqlite> for VersionVector {
 }
 
 impl<'q> Encode<'q, Sqlite> for VersionVector {
-    fn encode_by_ref(
-        &self,
-        args: &mut Vec<SqliteArgumentValue<'q>>,
-    ) -> Result<IsNull, BoxDynError> {
+    fn encode_by_ref(&self, args: &mut SqliteArgumentsBuffer) -> Result<IsNull, BoxDynError> {
         Encode::<Sqlite>::encode_by_ref(
             &bincode::serialize(self).expect("failed to serialize VersionVector for db"),
             args,

@@ -4,7 +4,7 @@ use sqlx::{
     Decode, Encode, Sqlite, Type,
     encode::IsNull,
     error::BoxDynError,
-    sqlite::{SqliteArgumentValue, SqliteTypeInfo, SqliteValueRef},
+    sqlite::{SqliteArgumentsBuffer, SqliteTypeInfo, SqliteValueRef},
 };
 use std::fmt;
 use xxhash_rust::xxh3::Xxh3Default;
@@ -216,10 +216,7 @@ impl Type<Sqlite> for MultiBlockPresence {
 }
 
 impl<'q> Encode<'q, Sqlite> for &'q MultiBlockPresence {
-    fn encode_by_ref(
-        &self,
-        args: &mut Vec<SqliteArgumentValue<'q>>,
-    ) -> Result<IsNull, BoxDynError> {
+    fn encode_by_ref(&self, args: &mut SqliteArgumentsBuffer) -> Result<IsNull, BoxDynError> {
         Encode::<Sqlite>::encode(self.checksum(), args)
     }
 }

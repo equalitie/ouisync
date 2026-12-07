@@ -50,7 +50,7 @@ pub(super) async fn read(
 /// Write blocks to the store in batch.
 pub(super) struct BlockWriter<'a> {
     tx: &'a mut db::WriteTransaction,
-    builder: QueryBuilder<'a, Sqlite>,
+    builder: QueryBuilder<Sqlite>,
     count: usize,
 }
 

@@ -33,6 +33,8 @@ mod time;
 #[cfg_attr(test, macro_use)]
 mod version_vector;
 
+#[doc(hidden)]
+pub use self::network::MIN_DHT_ANNOUNCE_DELAY;
 pub use self::{
     access_control::{
         Access, AccessChange, AccessMode, AccessSecrets, DecodeError, LocalSecret, SetLocalSecret,
@@ -50,11 +52,11 @@ pub use self::{
     joint_directory::{JointDirectory, JointEntryRef},
     joint_entry::JointEntry,
     network::{
-        AddrFilter, BindAddr, BindIp, BindPort, DEFAULT_DHT_ROUTERS, DhtContactsStoreTrait, DhtLookupStream, DhtPin,
-        NatBehavior, Network, NetworkBuilder, NetworkEvent, NetworkEventReceiver,
-        NetworkEventStream, PeerAddr, PeerInfo, PeerInfoCollector, PeerSource, PeerState,
-        PublicRuntimeId, RecvStream, Registration, SecretRuntimeId, SendStream, Stats, TopicId,
-        repository_info_hash,
+        AddrFilter, BindAddr, BindIp, BindPort, DEFAULT_DHT_ROUTERS, DhtContactsStoreTrait,
+        DhtLookupStream, DhtPin, NatBehavior, Network, NetworkBuilder, NetworkEvent,
+        NetworkEventReceiver, NetworkEventStream, PeerAddr, PeerInfo, PeerInfoCollector,
+        PeerSource, PeerState, PublicRuntimeId, RecvStream, Registration, SecretRuntimeId,
+        SendStream, Stats, TopicId, repository_info_hash,
     },
     progress::Progress,
     protocol::{BLOCK_SIZE, RepositoryId, StorageSize},
@@ -65,7 +67,5 @@ pub use self::{
     store::{DATA_BLIND_VERSION, DATA_WRITE_VERSION, Error as StoreError},
     version_vector::VersionVector,
 };
-#[doc(hidden)]
-pub use self::network::MIN_DHT_ANNOUNCE_DELAY;
 pub use btdht::{INFO_HASH_LEN, InfoHash};
 pub use net::{quic::SideChannel as UdpSocket, udp::DatagramSocket};

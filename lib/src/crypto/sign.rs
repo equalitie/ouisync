@@ -4,7 +4,7 @@ use rand::{CryptoRng, Rng};
 use serde::{Deserialize, Serialize};
 use sqlx::{
     Sqlite,
-    sqlite::{SqliteArgumentValue, SqliteTypeInfo, SqliteValueRef},
+    sqlite::{SqliteArgumentsBuffer, SqliteTypeInfo, SqliteValueRef},
 };
 use std::{cmp::Ordering, fmt, str::FromStr};
 use thiserror::Error;
@@ -239,7 +239,7 @@ impl sqlx::Type<Sqlite> for Signature {
 impl<'q> sqlx::Encode<'q, Sqlite> for &'q Signature {
     fn encode_by_ref(
         &self,
-        args: &mut Vec<SqliteArgumentValue<'q>>,
+        args: &mut SqliteArgumentsBuffer,
     ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
         // It seems there is no way to avoid the allocation here because sqlx doesn't implement
         // `Encode` for arrays.

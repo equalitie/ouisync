@@ -1,10 +1,10 @@
 /// Implement `sqlx::Executor` for the given type by delegating it to the `Deref` target.
 macro_rules! impl_executor_by_deref {
     ($type:ty) => {
-        impl<'t> sqlx::Executor<'t> for &'t mut $type {
+        impl<'c> sqlx::Executor<'c> for &'c mut $type {
             type Database = sqlx::Sqlite;
 
-            fn fetch_many<'e, 'q: 'e, E>(
+            fn fetch_many<'e, 'q, E>(
                 self,
                 query: E,
             ) -> futures_util::stream::BoxStream<
@@ -15,13 +15,14 @@ macro_rules! impl_executor_by_deref {
                 >,
             >
             where
-                't: 'e,
+                'q: 'e,
+                'c: 'e,
                 E: sqlx::Execute<'q, sqlx::Sqlite> + 'q,
             {
                 (&mut **self).fetch_many(query)
             }
 
-            fn fetch_optional<'e, 'q: 'e, E>(
+            fn fetch_optional<'e, 'q, E>(
                 self,
                 query: E,
             ) -> futures_util::future::BoxFuture<
@@ -29,38 +30,25 @@ macro_rules! impl_executor_by_deref {
                 Result<Option<sqlx::sqlite::SqliteRow>, sqlx::Error>,
             >
             where
-                't: 'e,
+                'q: 'e,
+                'c: 'e,
                 E: sqlx::Execute<'q, sqlx::Sqlite> + 'q,
             {
                 (&mut **self).fetch_optional(query)
             }
 
-            fn prepare_with<'e, 'q: 'e>(
+            fn prepare_with<'e>(
                 self,
-                sql: &'q str,
+                sql: sqlx::SqlStr,
                 parameters: &'e [sqlx::sqlite::SqliteTypeInfo],
             ) -> futures_util::future::BoxFuture<
                 'e,
-                Result<sqlx::sqlite::SqliteStatement<'q>, sqlx::Error>,
+                Result<sqlx::sqlite::SqliteStatement, sqlx::Error>,
             >
             where
-                't: 'e,
+                'c: 'e,
             {
                 (&mut **self).prepare_with(sql, parameters)
-            }
-
-            #[doc(hidden)]
-            fn describe<'e, 'q: 'e>(
-                self,
-                query: &'q str,
-            ) -> futures_util::future::BoxFuture<
-                'e,
-                Result<sqlx::Describe<sqlx::Sqlite>, sqlx::Error>,
-            >
-            where
-                't: 'e,
-            {
-                (&mut **self).describe(query)
             }
         }
     };

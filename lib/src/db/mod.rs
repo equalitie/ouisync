@@ -13,12 +13,13 @@ use tracing::{Instrument, Span};
 use deadlock::ExpectShortLifetime;
 use ref_cast::RefCast;
 use sqlx::{
-    ConnectOptions, Row, SqlitePool, TransactionManager,
+    AssertSqlSafe, ConnectOptions, Row, SqlitePool,
     sqlite::{
         Sqlite, SqliteAutoVacuum, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions,
         SqliteSynchronous, SqliteTransactionManager,
     },
 };
+use sqlx_core::transaction::TransactionManager;
 use std::{
     fmt, io,
     ops::{Deref, DerefMut},
@@ -509,16 +510,18 @@ async fn enable_auto_vacuum(db_path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-async fn get_pragma(conn: &mut Connection, name: &str) -> Result<u32, Error> {
-    Ok(sqlx::query(&format!("PRAGMA {name}"))
+async fn get_pragma(conn: &mut Connection, name: &'static str) -> Result<u32, Error> {
+    // SAFETY (injection): `name` is a static string, not user input.
+    Ok(sqlx::query(AssertSqlSafe(format!("PRAGMA {name}")))
         .fetch_one(&mut *conn)
         .await?
         .get(0))
 }
 
-async fn set_pragma(conn: &mut Connection, name: &str, value: u32) -> Result<(), Error> {
+async fn set_pragma(conn: &mut Connection, name: &'static str, value: u32) -> Result<(), Error> {
     // `bind` doesn't seem to be supported for setting PRAGMAs...
-    sqlx::query(&format!("PRAGMA {name} = {value}"))
+    // SAFETY (injection): `name` is a static string and `value` is an integer, not user input.
+    sqlx::query(AssertSqlSafe(format!("PRAGMA {name} = {value}")))
         .execute(&mut *conn)
         .await?;
 
