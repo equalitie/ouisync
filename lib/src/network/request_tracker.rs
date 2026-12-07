@@ -170,6 +170,15 @@ pub(crate) struct RequestTrackerReceiver {
 }
 
 impl RequestTrackerReceiver {
+    /// Receives the next request to send.
+    ///
+    /// # Cancel safety
+    ///
+    /// This method is not cancellation safe: if the returned future is dropped before it completes,
+    /// the request it was handling may never be offered to this client again, or may stay in flight
+    /// until it times out. It is safe to cancel only if the corresponding `RequestTrackerClient` is
+    /// dropped as well, which releases all requests tracked for this client and hands them over to
+    /// other clients.
     pub async fn recv(&mut self) -> Option<PendingRequest> {
         loop {
             let request_key = match self.event_rx.recv().await? {
@@ -1288,7 +1297,9 @@ struct ClientState {
 #[derive(Debug)]
 struct ClientRequest {
     node_key: GraphKey,
-    // Whether a `ClientEvent::Send` for this request is waiting in the client's event channel.
+    // Whether a `ClientEvent::Send` for this request has been queued for the client and not yet
+    // handled by `Worker::handle_send`. This includes the time the event spends in the client's
+    // event channel and the time the receiver holds it while waiting for a permit.
     queued: bool,
 }
 
