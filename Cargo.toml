@@ -116,7 +116,7 @@ xpc-connection-sys = { git = "https://github.com/madadam/xpc-connection-rs" }
 # Upstream calls `getifaddrs` / `freeifaddrs` which are only available on Android API level 24+.
 # This version looks them up at runtime and falls back to a netlink-based implementation when they
 # are not available.
-if-addrs           = { git = "https://github.com/madadam/if-addrs", branch = "old-android" }
+if-addrs = { git = "https://github.com/messense/if-addrs", rev = "6a75d898856711af9eb59dbc8a7b26fa88d440c0" }
 
 [workspace.lints.clippy]
 large_enum_variant = "allow"
