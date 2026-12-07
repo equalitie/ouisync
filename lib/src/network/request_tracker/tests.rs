@@ -552,6 +552,68 @@ async fn unchoke() {
 }
 
 #[tokio::test]
+async fn repeated_unchoke_does_not_queue_duplicates() {
+    let mut rng = StdRng::seed_from_u64(0);
+    let (tracker, mut worker) = build(TrafficMonitor::new(&NoopRecorder));
+    let (client, mut request_rx) = tracker.new_client();
+    worker.step();
+
+    let request = Request::ChildNodes(rng.random(), DebugRequest::start());
+
+    client.initial(CandidateRequest::new(request.clone()));
+    worker.step();
+
+    // The request is queued but not yet received (e.g. the receiver waits for a permit) while the
+    // peer's choker keeps cycling.
+    for _ in 0..100 {
+        client.choke();
+        client.unchoke();
+        worker.step();
+    }
+
+    assert_eq!(request_rx.event_rx.len(), 1);
+    assert_eq!(drain(&mut worker, &mut request_rx), [request]);
+}
+
+// Same as `repeated_unchoke_does_not_queue_duplicates` but the request keeps returning to `Ready`
+// because another peer picks it up and then gets choked. The queued flag must survive the request
+// leaving the `Ready` state, otherwise every such cycle queues another duplicate.
+#[tokio::test]
+async fn choke_cycles_of_other_sender_do_not_queue_duplicates() {
+    let mut rng = StdRng::seed_from_u64(0);
+    let (tracker, mut worker) = build(TrafficMonitor::new(&NoopRecorder));
+    let (client_a, mut request_rx_a) = tracker.new_client();
+    let (client_b, mut request_rx_b) = tracker.new_client();
+    worker.step();
+
+    let request = Request::ChildNodes(rng.random(), DebugRequest::start());
+
+    client_a.initial(CandidateRequest::new(request.clone()));
+    client_b.initial(CandidateRequest::new(request.clone()));
+    worker.step();
+
+    // `a` doesn't receive its events (e.g. it waits for a permit) while `b` keeps picking the
+    // request up and getting choked, which puts the request back to `Ready`.
+    for _ in 0..100 {
+        loop {
+            match request_rx_b.try_recv() {
+                Ok(_) => break,
+                Err(TryRecvError::InProgress) => worker.step(),
+                Err(error) => panic!("unexpected error: {error:?}"),
+            }
+        }
+
+        client_b.choke();
+        worker.step();
+        client_b.unchoke();
+        worker.step();
+    }
+
+    assert_eq!(request_rx_a.event_rx.len(), 1);
+    assert_eq!(drain(&mut worker, &mut request_rx_a), [request]);
+}
+
+#[tokio::test]
 async fn fallback_after_unchoke() {
     let mut rng = StdRng::seed_from_u64(0);
     let (tracker, mut worker) = build(TrafficMonitor::new(&NoopRecorder));
