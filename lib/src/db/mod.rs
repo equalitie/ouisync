@@ -627,4 +627,54 @@ mod tests {
 
         assert_eq!(actual as usize, MAX_BIND_PARAMS);
     }
+
+    // Check that cancelling `commit_and_then` while the closure is running doesn't allow another
+    // write transaction to begin before the closure completes.
+    //
+    // Note: needs the multi-threaded runtime because the closure blocks using `block_in_place`.
+    // Blocking without it would also stall other tasks on the same worker thread (including sqlx
+    // returning the write connection to the pool), which could make this test pass even if the
+    // guarantee were broken.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn commit_and_then_is_atomic_under_cancellation() {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
+        use tokio::sync::oneshot;
+
+        let (_dir, pool) = create_temp().await.unwrap();
+
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let done = Arc::new(AtomicBool::new(false));
+
+        let tx = pool.begin_write().await.unwrap();
+        let commit = tx.commit_and_then({
+            let done = done.clone();
+            move || {
+                started_tx.send(()).unwrap();
+                task::block_in_place(|| release_rx.recv().unwrap());
+                done.store(true, Ordering::SeqCst);
+            }
+        });
+
+        // Drive `commit_and_then` until the closure starts, then cancel it by dropping its future.
+        tokio::select! {
+            _ = commit => unreachable!("closure must not complete before being released"),
+            result = started_rx => result.unwrap(),
+        }
+
+        // Another write transaction must not begin while the closure is still running.
+        assert!(
+            time::timeout(Duration::from_millis(200), pool.begin_write())
+                .await
+                .is_err()
+        );
+
+        // Once the closure completes, beginning a write transaction succeeds.
+        release_tx.send(()).unwrap();
+        let _tx = pool.begin_write().await.unwrap();
+        assert!(done.load(Ordering::SeqCst));
+    }
 }
