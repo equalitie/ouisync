@@ -485,6 +485,74 @@ async fn merge_locally_newer_file() {
     assert_eq!(local_content, content_v1);
 }
 
+// https://github.com/equalitie/ouisync/issues/118
+//
+// The directory content is a snapshot taken when the directory is opened, but its version vector
+// is loaded fresh from the db during the merge. If the remote branch changes between those two
+// points, the merge must not mark the local branch as happening-after the remote one, otherwise
+// the remote changes would be lost (the remote branch would get pruned).
+//
+// Ignored because it currently fails. Remove the `#[ignore]` once the issue is fixed.
+#[ignore = "https://github.com/equalitie/ouisync/issues/118"]
+#[tokio::test]
+async fn merge_with_remote_updated_after_directory_loaded() {
+    let (_base_dir, [local_branch, remote_branch]) = setup().await;
+
+    let content_v0 = b"version 0";
+    let content_local = b"local version";
+    let content_remote = b"remote version";
+
+    // Remote creates the file, local merges it and then modifies it so the local version of the
+    // file happens-after the remote one.
+    let mut remote_root = remote_branch.open_or_create_root().await.unwrap();
+    create_file(&mut remote_root, "cat.jpg", content_v0).await;
+
+    merge(&[&local_branch, &remote_branch]).await.unwrap();
+
+    let local_root = local_branch.open_or_create_root().await.unwrap();
+    update_file(&local_root, "cat.jpg", content_local, &local_branch).await;
+
+    // Load both versions of the directory for merging.
+    let local_root = local_branch.open_or_create_root().await.unwrap();
+    let remote_root = remote_branch.open_or_create_root().await.unwrap();
+    let mut joint = JointDirectory::new(Some(local_branch.clone()), [local_root, remote_root]);
+
+    // Meanwhile, the remote branch modifies the file (simulates a new remote snapshot being
+    // completed). The two file versions are now concurrent.
+    let remote_root = remote_branch.open_or_create_root().await.unwrap();
+    update_file(&remote_root, "cat.jpg", content_remote, &remote_branch).await;
+
+    // Merge using the now outdated directory snapshots.
+    joint.merge().await.unwrap();
+
+    // The remote changes are not in the local branch so the local branch must not happen-after the
+    // remote one.
+    let local_root = local_branch.open_or_create_root().await.unwrap();
+    let remote_root = remote_branch.open_or_create_root().await.unwrap();
+
+    let local_vv = local_root.version_vector().await.unwrap();
+    let remote_vv = remote_root.version_vector().await.unwrap();
+
+    let local_content = open_file(&local_root, "cat.jpg")
+        .await
+        .read_to_end()
+        .await
+        .unwrap();
+
+    assert!(
+        !(local_vv >= remote_vv) || local_content == content_remote,
+        "remote changes lost: local branch {local_vv:?} happens-after remote branch {remote_vv:?} \
+         but local file content is {:?}",
+        String::from_utf8_lossy(&local_content),
+    );
+
+    // A subsequent merge with fresh snapshots must surface the conflict.
+    assert_matches!(
+        merge(&[&local_branch, &remote_branch]).await,
+        Ok(MergeStatus::Conflict)
+    );
+}
+
 mod attempt_to_merge_concurrent_file {
     use super::*;
 
