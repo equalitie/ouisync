@@ -59,7 +59,7 @@ void async_main(asio::yield_context yield) {
     for (auto& [name, repo] : repos) {
         std::cout << I{1} << name << "\n";
 
-        for (auto& entry : repo.read_directory("/", yield)) {
+        for (auto& entry : repo.read_directory("/", std::nullopt, yield)) {
             std::cout << I{2} << Icon { entry.entry_type } << " " << entry.name << "\n";
         }
     }

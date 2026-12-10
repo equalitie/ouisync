@@ -56,7 +56,7 @@ BOOST_AUTO_TEST_CASE(test_file) {
         file_w.write(0, to_bytes("hello world"), yield);
         file_w.close(yield);
 
-        auto file_r = repo.open_file("test.txt", yield);
+        auto file_r = repo.open_file("test.txt", std::nullopt, yield);
         auto content = from_bytes(file_r.read(0, 11, yield));
         file_r.close(yield);
 
@@ -81,7 +81,7 @@ BOOST_AUTO_TEST_CASE(test_file_stream) {
 
         stream_w.close(yield);
 
-        auto file_r = repo.open_file("test.txt", yield);
+        auto file_r = repo.open_file("test.txt", std::nullopt, yield);
         auto stream_r = ouisync::FileStream::init(std::move(file_r), yield);
 
         std::vector<uint8_t> buffer(11);
