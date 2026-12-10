@@ -131,3 +131,61 @@ BOOST_AUTO_TEST_CASE(repository_events) {
 
     ctx.run();
 }
+
+BOOST_AUTO_TEST_CASE(cancel_receive) {
+    asio::io_context ctx;
+    TempDir tempdir;
+
+    auto config_dir = mkdir(tempdir.path() / "config");
+    auto store_dir = mkdir(tempdir.path() / "repos");
+
+    asio::spawn(ctx, [&] (asio::yield_context yield) {
+        ouisync::init_log();
+
+        ouisync::Service service(yield.get_executor());
+        service.start(config_dir, nullptr, yield);
+
+        auto session = ouisync::Session::connect(config_dir, yield);
+        session.set_store_dirs({ store_dir.string() }, yield);
+
+        auto repo = session.create_repository(
+            "sample-repo",
+            std::nullopt, // read secret
+            std::nullopt, // write secret
+            std::nullopt, // token
+            false,        // enable sync
+            false,        // enable dht
+            false,        // enable pex
+            yield
+        );
+
+        auto subscription = repo.subscribe();
+
+        // Used to retrieve the result of the receive operation later.
+        asio::experimental::channel<void(boost::system::error_code)> result(ctx, 1);
+
+        asio::cancellation_signal cancellation_signal;
+
+        // Nothing is happening in the repo so this should wait indefinitely.
+        subscription.async_receive(
+            asio::bind_cancellation_slot(
+                cancellation_signal.slot(),
+                [&](boost::system::error_code ec) {
+                    result.try_send(ec);
+                }
+            )
+        );
+
+        cancellation_signal.emit(asio::cancellation_type::total);
+
+        boost::system::error_code ec;
+        result.async_receive(yield[ec]);
+        BOOST_REQUIRE_EQUAL(ec, asio::error::operation_aborted);
+
+        // The subscription is still usable after the cancellation.
+        repo.create_directory("etc", yield);
+        subscription.async_receive(yield);
+    }, check_exception);
+
+    ctx.run();
+}

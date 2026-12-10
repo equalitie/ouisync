@@ -4,6 +4,7 @@
 #include <boost/asio/associated_cancellation_slot.hpp>
 #include <boost/asio/bind_cancellation_slot.hpp>
 #include <boost/asio/detached.hpp>
+#include <boost/asio/error.hpp>
 #include <boost/asio/any_completion_handler.hpp>
 #include <boost/asio/async_result.hpp>
 #include <boost/asio/experimental/channel.hpp>
@@ -207,7 +208,15 @@ public:
     }
 
     /// Receive next event from the subscription.
-    template<boost::asio::completion_token_for<typename detail::InvokeSig<Variant>::type> CompletionToken>
+    ///
+    /// Supports per-operation cancellation (terminal, partial and total) via the cancellation
+    /// slot associated with the completion handler. A cancelled receive completes with
+    /// `boost::asio::error::operation_aborted` and no event is lost: the next call to
+    /// `async_receive` or `try_receive` returns it.
+    template<
+        boost::asio::completion_token_for<typename detail::InvokeSig<typename Variant::type>::type>
+            CompletionToken
+    >
     auto async_receive(CompletionToken token) {
         using Type = Variant::type;
 
@@ -215,24 +224,42 @@ public:
             CompletionToken,
             typename detail::InvokeSig<Type>::type
         >(
-            [&](auto handler) {
-                channel->async_receive(
-                    [&, handler = std::move(handler)](boost::system::error_code ec, Response response) mutable {
-                        if constexpr (std::is_void_v<Type>) {
-                            if (ec) {
-                                handler(ec);
-                            } else {
-                                extract<Variant>(std::move(response), client);
-                                handler(boost::system::error_code());
-                            }
+            [client = client, channel = channel](auto handler) {
+                auto cancellation_slot = boost::asio::get_associated_cancellation_slot(handler);
+
+                auto outer_handler = [
+                    handler = std::move(handler),
+                    client = std::move(client),
+                    // Keep the channel alive while the operation is pending, even if the
+                    // `Subscription` is destroyed in the meantime.
+                    channel
+                ] (boost::system::error_code ec, Response response) mutable {
+                    // Report per-operation cancellation the same way `Client::invoke` does.
+                    if (ec == boost::asio::experimental::error::channel_cancelled) {
+                        ec = boost::asio::error::operation_aborted;
+                    }
+
+                    if constexpr (std::is_void_v<Type>) {
+                        if (ec) {
+                            handler(ec);
                         } else {
-                            if (ec) {
-                                handler(ec, Type {});
-                            } else {
-                                handler(ec, extract<Variant>(std::move(response), client));
-                            }
+                            extract<Variant>(std::move(response), std::move(client));
+                            handler(boost::system::error_code());
+                        }
+                    } else {
+                        if (ec) {
+                            handler(ec, Type {});
+                        } else {
+                            handler(ec, extract<Variant>(std::move(response), std::move(client)));
                         }
                     }
+                };
+
+                channel->async_receive(
+                    boost::asio::bind_cancellation_slot(
+                        std::move(cancellation_slot),
+                        std::move(outer_handler)
+                    )
                 );
             },
             token
