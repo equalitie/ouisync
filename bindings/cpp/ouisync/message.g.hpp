@@ -18,7 +18,7 @@ class Session;
 
 struct Request {
     struct Cancel {
-        const ouisync::MessageId& id;
+        ouisync::MessageId id;
     };
 
     struct FileClose {
@@ -298,7 +298,7 @@ struct Request {
     };
 
     struct RepositorySubscribe {
-        const ouisync::RepositoryHandle& repo;
+        ouisync::RepositoryHandle repo;
     };
 
     struct RepositoryUnmount {
@@ -348,7 +348,7 @@ struct Request {
     };
 
     struct SessionDhtLookup {
-        const std::string& info_hash;
+        std::string info_hash;
         bool announce;
     };
 
@@ -542,7 +542,7 @@ struct Request {
     };
 
     struct SessionSubscribeToStateMonitor {
-        const std::vector<ouisync::MonitorId>& path;
+        std::vector<ouisync::MonitorId> path;
     };
 
     struct SessionUnpinDht {

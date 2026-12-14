@@ -253,6 +253,7 @@ fn parse_enum(item: ItemEnum) -> Result<Item> {
                 Variant::Complex(ComplexVariant {
                     docs,
                     fields: Fields::Named(fields),
+                    is_stream_request: false,
                 })
             }
             syn::Fields::Unnamed(fields) => {
@@ -267,6 +268,7 @@ fn parse_enum(item: ItemEnum) -> Result<Item> {
                 Variant::Complex(ComplexVariant {
                     docs,
                     fields: Fields::Unnamed(field),
+                    is_stream_request: false,
                 })
             }
             syn::Fields::Unit => {
@@ -540,6 +542,7 @@ fn into_complex_variant(v: SimpleVariant) -> ComplexVariant {
     ComplexVariant {
         docs: v.docs,
         fields: Fields::Unit,
+        is_stream_request: false,
     }
 }
 

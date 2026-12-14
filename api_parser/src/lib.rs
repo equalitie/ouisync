@@ -49,6 +49,7 @@ impl Request {
                     ComplexVariant {
                         docs: Docs::default(),
                         fields: variant.fields.clone(),
+                        is_stream_request: variant.ret_stream_item.is_some(),
                     },
                 )
             })
@@ -72,7 +73,7 @@ pub struct RequestVariant {
 
     /// If the handler returns a stream, the `Item` type of that stream. Otherwise `None`.
     ///
-    /// Note: this can't be automatically infered from the handler's return type because the parser
+    /// Note: this can't be automatically inferred from the handler's return type because the parser
     /// operates on raw tokens and doesn't have access to type information.
     pub ret_stream_item: Option<Type>,
 
@@ -105,6 +106,7 @@ impl Response {
                                 ty: ty.clone(),
                             }),
                         },
+                        is_stream_request: false,
                     },
                 )
             })
@@ -239,6 +241,8 @@ pub struct ComplexEnum {
 pub struct ComplexVariant {
     pub docs: Docs,
     pub fields: Fields,
+    // Whether this variant was created from a `RequestVariant` whose `ret_stream_item` is `Some`.
+    pub is_stream_request: bool,
 }
 
 #[derive(Debug)]

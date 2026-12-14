@@ -441,12 +441,6 @@ fn write_complex_enum(
     item: &ComplexEnum,
     item_type: ItemType,
 ) -> Result<()> {
-    let is_request = match item_type {
-        ItemType::Data => false,
-        ItemType::Message(MessageType::Request) => true,
-        ItemType::Message(MessageType::Response) => false,
-    };
-
     write_docs(out.hpp, "", &item.docs)?;
 
     writeln!(out.hpp, "struct {name} {{")?;
@@ -480,10 +474,24 @@ fn write_complex_enum(
             }
         }
 
-        // Member variables
+        // Request fields are references to the arguments of the api function, to avoid copying
+        // them. That's safe only as long as the request is serialized before the arguments go away,
+        // which is guaranteed only for requests the caller waits for (when using `yield_context`
+        // or a similar completion token). Requests that aren't waited for store their fields by
+        // value instead:
+        //
+        // - Stream requests: the subscription is returned right away, and the request may get
+        //   serialized later (after any requests being sent at the time), when the arguments may
+        //   already be gone.
+        // - `Cancel`: sent by the client itself (e.g., when a `Subscription` is destroyed) without
+        //   waiting for it. Its only field is a newtyped `u64`, so copying it is cheap anyway.
+        let const_ref = matches!(item_type, ItemType::Message(MessageType::Request))
+            && !variant.is_stream_request
+            && variant_name != "Cancel";
+
         for (name, field) in &variant.fields {
             let ty = CppType::new(&field.ty);
-            let ty = ty.modify(is_request, true);
+            let ty = ty.modify(const_ref, true);
             let name = AsSnakeCase(name.unwrap_or(DEFAULT_FIELD_NAME));
             writeln!(out.hpp, "{I}{I}{} {};", ty, name)?;
         }
@@ -518,10 +526,8 @@ fn write_complex_enum(
 
     // `Request` is treated specially:
     //
-    // Deleting default constructor because the first alternative (`Cancel`) is not
-    // default-constructible (because it contains a reference). We could designate some other
-    // variant as default but there isn't any that would be meaningful and also it's not really
-    // needed.
+    // Deleting default constructor because there is no meaningful default request (a default
+    // constructed `Request` would be `Cancel` with a zero id) and it's not really needed.
     //
     // Also deleting move and copy assignment operators because some of the alternatives contain
     // const references.

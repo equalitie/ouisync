@@ -2,6 +2,7 @@
 #include <boost/test/included/unit_test.hpp>
 
 #include <boost/asio.hpp>
+#include <boost/asio/experimental/channel.hpp>
 #include <boost/asio/spawn.hpp>
 #include <ouisync.hpp>
 #include <ouisync/service.hpp>
@@ -185,6 +186,66 @@ BOOST_AUTO_TEST_CASE(cancel_receive) {
         // The subscription is still usable after the cancellation.
         repo.create_directory("etc", yield);
         subscription.async_receive(yield);
+    }, check_exception);
+
+    ctx.run();
+}
+
+// Subscription requests are not awaited (the subscription is returned right away) and they may be
+// sent only after other requests that are being written at the time, so they must not refer to the
+// arguments passed to the api function, which may be gone (or changed) by then.
+BOOST_AUTO_TEST_CASE(queued_subscription_arguments_are_not_borrowed) {
+    asio::io_context ctx;
+    TempDir tempdir;
+
+    auto config_dir = mkdir(tempdir.path() / "config");
+
+    asio::spawn(ctx, [&] (asio::yield_context yield) {
+        ouisync::init_log();
+
+        ouisync::Service service(yield.get_executor());
+        service.start(config_dir, nullptr, yield);
+
+        auto session = ouisync::Session::connect(config_dir, yield);
+
+        // Start a request without waiting for it so that the subscription request below is queued.
+        session.get_runtime_id(asio::detached);
+
+        // Subscribe to the root state monitor (which always exists) and then immediately change
+        // the path to a non-existing one. The service must see the original path.
+        std::vector<ouisync::MonitorId> path;
+        auto subscription = session.subscribe_to_state_monitor(path);
+        path.push_back(ouisync::MonitorId { "does-not-exist", 0 });
+
+        asio::experimental::channel<void(boost::system::error_code)> result(ctx, 1);
+        asio::cancellation_signal cancellation_signal;
+
+        subscription.async_receive(
+            asio::bind_cancellation_slot(
+                cancellation_signal.slot(),
+                [&](boost::system::error_code ec) {
+                    result.try_send(ec);
+                }
+            )
+        );
+
+        // A state monitor subscription emits the initial event immediately. If the service saw the
+        // changed path, the subscription would fail instead. Time out in case nothing arrives at
+        // all.
+        asio::steady_timer timer(ctx, std::chrono::seconds(10));
+        timer.async_wait([&](boost::system::error_code ec) {
+            if (!ec) {
+                cancellation_signal.emit(asio::cancellation_type::total);
+            }
+        });
+
+        boost::system::error_code ec;
+        result.async_receive(yield[ec]);
+        timer.cancel();
+
+        BOOST_REQUIRE_EQUAL(ec, boost::system::error_code());
+
+        service.stop(yield);
     }, check_exception);
 
     ctx.run();
