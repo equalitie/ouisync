@@ -261,13 +261,11 @@ void main() {
     }
   });
 
-  // When the server is restarted on a different port, the client reconnects to the new port (read
-  // from the endpoint file).
-  test('reconnect to a different port', () async {
+  // Once established, a lost connection isn't re-established, even if the server comes back. The
+  // service state tied to the connection (open repositories and files, subscriptions) is gone with
+  // it, so it's up to the user of the client to create a new one.
+  test('no reconnect after the connection is lost', () async {
     final configPath = '${temp.path}/config';
-    final authKey = _randomHex(64);
-
-    await _writeTcpEndpoint(configPath, port: 0, authKey: authKey);
 
     final server = Server.create(configPath: configPath);
     await server.start();
@@ -281,26 +279,51 @@ void main() {
       );
 
       await server.stop();
-
-      // Make the restarted server bind to a random (different) port. It then writes the new port
-      // to the endpoint file.
-      final oldPort = (await _readTcpEndpoint(configPath)).port;
-      await _writeTcpEndpoint(configPath, port: 0, authKey: authKey);
-
       await server.start();
 
-      final newPort = (await _readTcpEndpoint(configPath)).port;
-      expect(newPort, isNot(oldPort));
-
-      expect(
-        await client
+      await expectLater(
+        client
             .invoke(RequestSessionGetStoreDirs())
             .timeout(const Duration(seconds: 10)),
-        isA<ResponsePaths>(),
+        throwsA(isA<io.SocketException>()),
       );
     } finally {
-      // `close` hangs while the client is still trying to reconnect, so don't wait for it forever
-      // (to report the actual failure instead of the test timing out).
+      // Don't wait forever in case the client is trying to reconnect, to report the actual failure
+      // instead of the test timing out.
+      await client.close().timeout(
+        const Duration(seconds: 5),
+        onTimeout: () {},
+      );
+      await server.stop();
+    }
+  });
+
+  // When the connection is lost, subscriptions end with an error (rather than just finishing), so
+  // it can be told apart from the service ending the subscription.
+  test('subscription fails when the connection is lost', () async {
+    final configPath = '${temp.path}/config';
+
+    final server = Server.create(configPath: configPath);
+    await server.start();
+
+    final client = await Client.connect(configPath: configPath);
+
+    try {
+      final events = client.subscribe(
+        RequestSessionSubscribeToStateMonitor(path: <MonitorId>[]),
+      );
+      final expectation = expectLater(
+        events,
+        emitsThrough(emitsError(isA<io.SocketException>())),
+      );
+
+      // Make sure the subscription is established before the connection is lost.
+      await client.invoke(RequestSessionGetStoreDirs());
+
+      await server.stop();
+
+      await expectation.timeout(const Duration(seconds: 10));
+    } finally {
       await client.close().timeout(
         const Duration(seconds: 5),
         onTimeout: () {},
@@ -453,9 +476,4 @@ Future<void> _writeTcpEndpoint(
       ).toString(),
     ),
   );
-}
-
-Future<Uri> _readTcpEndpoint(String configPath) async {
-  final conf = io.File('$configPath/local_endpoint.conf');
-  return Uri.parse(json.decode(await conf.readAsString()) as String);
 }
