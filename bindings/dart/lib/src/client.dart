@@ -21,50 +21,34 @@ import '../generated/api.g.dart'
 import 'length_delimited_codec.dart';
 import 'message_codec.dart';
 
-/// Default time after which a request fails when the connection to the server can't be
-/// established.
-const defaultConnectTimeout = Duration(seconds: 30);
-
 class Client {
-  final _Connector _connector;
-
-  _SocketState _state = const _Disconnected();
-
-  // Completed when `close` is called. Stops connecting.
-  final _closing = Completer<void>();
+  late _SocketState _state;
 
   var _nextMessageId = 0;
   final _responses = <int, Completer<Object?>>{};
   final _notifications = <int, StreamSink<Object?>>{};
 
-  Client._(this._connector);
+  Client._(Socket socket, Stream<Uint8List> stream) {
+    final subscription = stream.transform(LengthDelimitedCodec()).listen(
+          _receive,
+          onError: _receiveError,
+          onDone: _receiveDone,
+        );
 
-  /// Creates a client of the server with the given [configPath]. The connection is established
-  /// lazily, on the first request.
-  ///
-  /// A request fails if the connection can't be established within [connectTimeout] (e.g. because
-  /// the server isn't running). If it's `null`, the request waits until the connection is
-  /// established. [minReconnectDelay] and [maxReconnectDelay] bound the delay between the connect
-  /// attempts.
-  ///
-  /// Once established, the connection is not re-established when lost, because the server state
-  /// tied to it (e.g. open repositories and files, subscriptions) is gone with it. Instead, all
-  /// requests fail with [SocketException] and all subscriptions end with that error. To continue,
-  /// create a new client.
-  static Future<Client> connect({
-    required String configPath,
-    Duration minReconnectDelay = const Duration(milliseconds: 50),
-    Duration maxReconnectDelay = const Duration(seconds: 1),
-    Duration? connectTimeout = defaultConnectTimeout,
-  }) async {
-    final connector = _Connector(
-      configDir: configPath,
-      minDelay: minReconnectDelay,
-      maxDelay: maxReconnectDelay,
-      timeout: connectTimeout,
-    );
+    _state = _Connected(socket, subscription);
+  }
 
-    return Client._(connector);
+  /// Connects to the server with the given [configPath]. Makes a single attempt and throws if it
+  /// fails (e.g. [FileSystemException] or [SocketException] if the server isn't running).
+  /// Waiting for the server is up to the caller.
+  ///
+  /// The connection is not re-established when lost, because the server state tied to it (e.g.
+  /// open repositories and files, subscriptions) is gone with it. Instead, all requests fail with
+  /// [SocketException] and all subscriptions end with that error. To continue, create a new
+  /// client.
+  static Future<Client> connect({required String configPath}) async {
+    final (socket, stream) = await _Connector(configPath).connect();
+    return Client._(socket, stream);
   }
 
   /// Number of requests waiting for a response. Intended for tests.
@@ -88,41 +72,24 @@ class Client {
   }
 
   Future<void> close() async {
-    if (!_closing.isCompleted) {
-      _closing.complete();
-    }
+    final state = _state;
+    _state = const _Closed();
 
-    while (true) {
-      final state = _state;
-
-      switch (state) {
-        case _Transitioning():
-          await state.future;
-        case _Disconnected():
-        case _Lost():
-          _state = _Closed();
-          return;
-        case _Connected():
-          final completer = Completer();
-          _state = _Transitioning(completer.future);
-
-          await state.subscription.cancel();
-          await state.socket.close();
-
-          _state = _Closed();
-          completer.complete();
-          return;
-        case _Closed():
-          return;
-      }
+    if (state is _Connected) {
+      await state.subscription.cancel();
+      await state.socket.close();
     }
   }
 
   Future<Response> _invokeWithMessageId(int id, Request request) async {
     final bytes = encodeLengthDelimited(encodeMessage(id, request));
-    final socket = await _ensureConnected();
 
-    // Register the response only once connected, so it isn't left behind when connecting fails.
+    final socket = switch (_state) {
+      _Connected(socket: final socket) => socket,
+      _Lost() => throw _connectionLost(),
+      _Closed() => throw StateError('client closed'),
+    };
+
     // No response can arrive before the request is sent below.
     final completer = Completer();
     final response = completer.future;
@@ -137,47 +104,6 @@ class Client {
     }
 
     return await response;
-  }
-
-  Future<Socket> _ensureConnected() async {
-    while (true) {
-      final state = _state;
-
-      switch (state) {
-        case _Transitioning():
-          await state.future;
-        case _Disconnected():
-          final completer = Completer();
-          _state = _Transitioning(completer.future);
-
-          final Socket socket;
-          final Stream<Uint8List> stream;
-
-          try {
-            (socket, stream) = await _connector.connect(_closing.future);
-          } catch (_) {
-            // Let the next request try again.
-            _state = _Disconnected();
-            completer.complete();
-            rethrow;
-          }
-
-          final subscription = stream.transform(LengthDelimitedCodec()).listen(
-                _receive,
-                onError: _receiveError,
-                onDone: _receiveDone,
-              );
-
-          _state = _Connected(socket, subscription);
-          completer.complete();
-        case _Connected():
-          return state.socket;
-        case _Lost():
-          throw _connectionLost();
-        case _Closed():
-          throw StateError('client closed');
-      }
-    }
   }
 
   void _receive(Uint8List bytes) {
@@ -277,24 +203,11 @@ class Client {
   Future<void> _onSubscriptionCancel(int id) async {
     _notifications.remove(id);
 
-    while (true) {
-      final state = _state;
-      switch (state) {
-        case _Transitioning():
-          await state.future;
-        case _Connected():
-          await invoke(RequestCancel(id: MessageId(id)));
-          return;
-        case _Closed():
-        case _Disconnected():
-        case _Lost():
-          return;
-      }
+    if (_state is _Connected) {
+      await invoke(RequestCancel(id: MessageId(id)));
     }
   }
 }
-
-_minDuration(Duration a, Duration b) => (a < b) ? a : b;
 
 SocketException _connectionLost() =>
     const SocketException('connection to the server lost');
@@ -378,69 +291,27 @@ Future<_ServiceEndpoint> _readServiceEndpoint(String dir) async {
 
 class _Connector {
   final String configDir;
-  final Duration minDelay;
-  final Duration maxDelay;
-  final Duration? timeout;
 
-  const _Connector({
-    required this.configDir,
-    this.minDelay = const Duration(milliseconds: 50),
-    this.maxDelay = const Duration(seconds: 1),
-    this.timeout,
-  });
+  const _Connector(this.configDir);
 
-  /// Connects to the server, retrying until it succeeds, the timeout expires or [cancel]
-  /// completes (in which case it throws `StateError`).
-  Future<(Socket, Stream<Uint8List>)> connect(Future<void> cancel) async {
-    final stopwatch = Stopwatch()..start();
-    var delay = minDelay;
-    var cancelled = false;
+  /// Connects to the server and performs the handshake. Single attempt.
+  Future<(Socket, Stream<Uint8List>)> connect() async {
+    final endpoint = await _readServiceEndpoint(configDir);
 
-    unawaited(cancel.then((_) => cancelled = true));
+    final socket = await Socket.connect(endpoint.address, endpoint.port);
 
-    while (true) {
-      if (cancelled) {
-        throw StateError('client closed');
-      }
+    try {
+      final stream = socket.asBroadcastStream();
+      final reader = _Reader(stream);
 
-      try {
-        // Read the endpoint on every attempt, because the server might be listening on a different
-        // one than before (e.g. it had to rebind its listener). If the file doesn't exist yet or
-        // is just being rewritten, the attempt fails and is retried.
-        final endpoint = await _readServiceEndpoint(configDir);
+      await _negotiateProtocolVersion(reader, socket);
+      await _authenticate(reader, socket, endpoint.authKey);
 
-        final socket = await Socket.connect(endpoint.address, endpoint.port);
-
-        try {
-          final stream = socket.asBroadcastStream();
-          final reader = _Reader(stream);
-
-          await _negotiateProtocolVersion(reader, socket);
-          await _authenticate(reader, socket, endpoint.authKey);
-
-          return (socket, stream);
-        } catch (_) {
-          socket.destroy();
-          rethrow;
-        }
-      } on SocketException {
-        if (_timedOut(stopwatch)) rethrow;
-      } on FileSystemException {
-        // The endpoint file doesn't exist yet or can't be read.
-        if (_timedOut(stopwatch)) rethrow;
-      } on FormatException {
-        // Invalid content of the endpoint file.
-        if (_timedOut(stopwatch)) rethrow;
-      }
-
-      delay = _minDuration(delay * 2, maxDelay);
-      await Future.any([Future<void>.delayed(delay), cancel]);
+      return (socket, stream);
+    } catch (_) {
+      socket.destroy();
+      rethrow;
     }
-  }
-
-  bool _timedOut(Stopwatch stopwatch) {
-    final timeout = this.timeout;
-    return timeout != null && stopwatch.elapsed >= timeout;
   }
 
   // Negotiate the API protocol version with the service. See
@@ -503,16 +374,6 @@ class _Connector {
 
 sealed class _SocketState {
   const _SocketState();
-}
-
-class _Transitioning extends _SocketState {
-  final Future<void> future;
-
-  const _Transitioning(this.future);
-}
-
-class _Disconnected extends _SocketState {
-  const _Disconnected();
 }
 
 class _Connected extends _SocketState {
