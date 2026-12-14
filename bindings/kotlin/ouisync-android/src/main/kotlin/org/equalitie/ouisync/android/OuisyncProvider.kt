@@ -101,11 +101,20 @@ class OuisyncProvider : DocumentsProvider() {
                             intent.action == OuisyncService.ACTION_STATUS &&
                             resultCode != 0
 
+                    // If the service was already running, the current session is still valid and
+                    // replacing it would break the files currently open through this provider.
+                    val newInstance =
+                        intent.getBooleanExtra(OuisyncService.EXTRA_NEW_INSTANCE, true)
+
                     if (restart) {
                         scope.launch {
                             state.update { session ->
-                                session?.close()
-                                Session.create(context.getConfigPath())
+                                if (session != null && !newInstance) {
+                                    session
+                                } else {
+                                    session?.close()
+                                    Session.create(context.getConfigPath())
+                                }
                             }
                         }
                     }
@@ -552,7 +561,20 @@ class OuisyncProvider : DocumentsProvider() {
 
         override fun onFsync() = run("onFsync") { file.await().flush() }
 
-        override fun onRelease() = run("onRelease") { file.await().close() }
+        override fun onRelease() {
+            // The file is opened lazily, so there is nothing to close if it was never accessed.
+            if (!file.isCompleted) {
+                return
+            }
+
+            try {
+                runBlocking(scope.coroutineContext) { file.await().close() }
+            } catch (e: Exception) {
+                // Nothing the caller could do about it. Also, if the session is gone (e.g. the
+                // service was restarted), the file has already been closed along with it.
+                Log.w(TAG, "failed to close $locator: $e")
+            }
+        }
 
         private fun <T> run(
             name: String,
