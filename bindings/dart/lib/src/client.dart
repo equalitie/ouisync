@@ -70,9 +70,19 @@ class Client {
     return controller.stream.cast();
   }
 
+  /// Closes the connection. Requests waiting for a response fail with [StateError] and
+  /// subscriptions end.
   Future<void> close() async {
     final state = _state;
     _state = const _Closed();
+
+    for (final completer in _responses.takeValues()) {
+      completer.completeError(StateError('client closed'));
+    }
+
+    for (final sink in _notifications.takeValues()) {
+      unawaited(sink.close());
+    }
 
     if (state is _Connected) {
       await state.subscription.cancel();
@@ -195,8 +205,11 @@ class Client {
     try {
       await _invokeWithMessageId(id, request);
     } catch (e, st) {
-      _notifications.remove(id);
-      sink.addError(e, st);
+      // If the subscription is no longer registered, its sink has already been closed (by `close`
+      // or `_lose`), so there's nothing to report the error to.
+      if (_notifications.remove(id) != null) {
+        sink.addError(e, st);
+      }
     }
   }
 

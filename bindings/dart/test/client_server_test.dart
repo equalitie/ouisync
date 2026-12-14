@@ -314,6 +314,41 @@ void main() {
     }
   });
 
+  // Closing the client fails the requests waiting for a response and ends the subscriptions,
+  // including those whose subscribe request hasn't been answered yet.
+  test('close fails pending requests and ends subscriptions', () async {
+    final configPath = '${temp.path}/config';
+    final server = await _bindUnresponsiveServer(
+      configPath,
+      '${temp.path}/ouisync.sock',
+    );
+
+    try {
+      final client = await Client.connect(configPath: configPath);
+
+      final request = expectLater(
+        client.invoke(RequestSessionGetStoreDirs()),
+        throwsA(isA<StateError>()),
+      );
+      final subscription = expectLater(
+        client.subscribe(
+          RequestSessionSubscribeToStateMonitor(path: <MonitorId>[]),
+        ),
+        emitsDone,
+      );
+
+      // Let the requests be sent.
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      await client.close();
+
+      await request.timeout(const Duration(seconds: 5));
+      await subscription.timeout(const Duration(seconds: 5));
+    } finally {
+      await server.close();
+    }
+  });
+
   // Connecting makes a single attempt and fails right away if the server isn't running. Waiting
   // for the server is up to the caller.
   test('connect without a running server', () async {
@@ -395,6 +430,38 @@ String _randomHex(int length) {
     length,
     (_) => alphabet[rng.nextInt(alphabet.length)],
   ).join();
+}
+
+// Fake server listening on a unix socket at [socketPath] which negotiates the protocol version and
+// then never responds to anything.
+Future<io.ServerSocket> _bindUnresponsiveServer(
+  String configPath,
+  String socketPath,
+) async {
+  final server = await io.ServerSocket.bind(
+    io.InternetAddress(socketPath, type: io.InternetAddressType.unix),
+    0,
+  );
+
+  server.listen((socket) {
+    var negotiated = false;
+
+    socket.listen((_) {
+      if (!negotiated) {
+        negotiated = true;
+        socket.add(
+          (ByteData(8)..setUint64(0, apiProtocolVersion, Endian.big)).buffer
+              .asUint8List(),
+        );
+      }
+    });
+  });
+
+  final conf = io.File('$configPath/local_endpoint.conf');
+  await conf.create(recursive: true);
+  await conf.writeAsString(json.encode('unix://$socketPath'));
+
+  return server;
 }
 
 Future<void> _writeTcpEndpoint(
