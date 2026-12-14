@@ -115,10 +115,15 @@ open class OuisyncService : android.app.Service() {
         }
 
         scope.launch {
+            val newInstance = inner == null
             inner = inner ?: Service.start(getConfigPath())
 
             // TODO: consider broadcasting failures as well
-            sendBroadcast(Intent(OuisyncService.ACTION_STARTED).setPackage(getPackageName()))
+            sendBroadcast(
+                Intent(OuisyncService.ACTION_STARTED)
+                    .setPackage(getPackageName())
+                    .putExtra(OuisyncService.EXTRA_NEW_INSTANCE, newInstance),
+            )
         }
 
         return START_REDELIVER_INTENT
@@ -239,8 +244,13 @@ open class OuisyncService : android.app.Service() {
     companion object {
         private val TAG = OuisyncService::class.simpleName
 
-        // Sent by the service to signal it's been started
+        // Sent by the service to signal it's been started. Sent on every start request, even if
+        // the service was already running. See EXTRA_NEW_INSTANCE.
         const val ACTION_STARTED = "org.equalitie.ouisync.android.service.action.started"
+
+        // Boolean extra of ACTION_STARTED. True if the service has just been started, false if it
+        // was already running. Sessions connected to the service stay valid in the latter case.
+        const val EXTRA_NEW_INSTANCE = "org.equalitie.ouisync.android.service.extra.new.instance"
 
         // Sent to the service to check whether it's been started. It so, it sets the result code to
         // 1.
