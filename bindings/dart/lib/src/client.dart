@@ -44,8 +44,7 @@ class Client {
   ///
   /// The connection is not re-established when lost, because the server state tied to it (e.g.
   /// open repositories and files, subscriptions) is gone with it. Instead, all requests fail with
-  /// [SocketException] and all subscriptions end with that error. To continue, create a new
-  /// client.
+  /// [ConnectionLost] and all subscriptions end with that error. To continue, create a new client.
   static Future<Client> connect({required String configPath}) async {
     final (socket, stream) = await _Connector(configPath).connect();
     return Client._(socket, stream);
@@ -86,7 +85,7 @@ class Client {
 
     final socket = switch (_state) {
       _Connected(socket: final socket) => socket,
-      _Lost() => throw _connectionLost(),
+      _Lost() => throw ConnectionLost(),
       _Closed() => throw StateError('client closed'),
     };
 
@@ -100,7 +99,7 @@ class Client {
     } catch (e, st) {
       // Throws only if the socket has been closed already, e.g. because the connection was lost
       // while we were waiting for it. Fails also the response registered above.
-      _lose(e is SocketException ? e : _connectionLost(), st);
+      _lose(ConnectionLost(e), st);
     }
 
     return await response;
@@ -160,13 +159,14 @@ class Client {
     }
   }
 
-  void _receiveError(Object error, StackTrace st) => _lose(error, st);
+  void _receiveError(Object error, StackTrace st) =>
+      _lose(ConnectionLost(error), st);
 
-  void _receiveDone() => _lose(_connectionLost());
+  void _receiveDone() => _lose(ConnectionLost());
 
   // The connection has been lost: fail all pending requests and subscriptions and don't accept any
   // new ones.
-  void _lose(Object error, [StackTrace? st]) {
+  void _lose(ConnectionLost error, [StackTrace? st]) {
     final state = _state;
     if (state is _Connected) {
       _state = _Lost();
@@ -209,8 +209,23 @@ class Client {
   }
 }
 
-SocketException _connectionLost() =>
-    const SocketException('connection to the server lost');
+/// Thrown by requests, and emitted by subscriptions, once the connection to the server has been
+/// lost (see [Client.connect]).
+class ConnectionLost extends SocketException {
+  /// The error that caused the connection to be lost, if any (`null` e.g. when the server closed
+  /// the connection).
+  final Object? cause;
+
+  ConnectionLost([this.cause])
+      : super(
+          'connection to the server lost',
+          osError: cause is SocketException ? cause.osError : null,
+        );
+
+  @override
+  String toString() =>
+      cause != null ? '${super.toString()}: $cause' : super.toString();
+}
 
 final class _ServiceEndpoint {
   final InternetAddress address;

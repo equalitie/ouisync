@@ -267,7 +267,7 @@ void main() {
         client
             .invoke(RequestSessionGetStoreDirs())
             .timeout(const Duration(seconds: 10)),
-        throwsA(isA<io.SocketException>()),
+        throwsA(isA<ConnectionLost>()),
       );
     } finally {
       // Don't wait forever in case the client is trying to reconnect, to report the actual failure
@@ -296,7 +296,7 @@ void main() {
       );
       final expectation = expectLater(
         events,
-        emitsThrough(emitsError(isA<io.SocketException>())),
+        emitsThrough(emitsError(isA<ConnectionLost>())),
       );
 
       // Make sure the subscription is established before the connection is lost.
