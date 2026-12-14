@@ -21,6 +21,7 @@ import org.equalitie.ouisync.session.Session
 import org.equalitie.ouisync.session.close
 import org.equalitie.ouisync.session.create
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -29,8 +30,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.ByteBuffer
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -273,6 +276,53 @@ class OuisyncProviderTest {
         contentResolver.openInputStream(uri)!!.use { stream ->
             val content = readAllBytes(stream).decodeToString()
             assertEquals("hello world", content)
+        }
+    }
+
+    // Starting the service while it's already running (which happens e.g. every time the app is
+    // resumed) must not break files that are currently open through the provider.
+    @Test
+    fun testReadFileAcrossServiceStart() {
+        val chunkSize = 64 * 1024
+        val mib = 1024 * 1024
+        val content = Random.Default.nextBytes(8 * mib)
+
+        withSession {
+            setStoreDirs(listOf(storeDir))
+            createRepository("foo").apply {
+                createFile("a.dat").apply {
+                    for (offset in content.indices step chunkSize) {
+                        write(offset.toLong(), content.copyOfRange(offset, offset + chunkSize))
+                    }
+                    close()
+                }
+            }
+        }
+
+        val uri = DocumentsContract.buildDocumentUri(AUTHORITY, "foo/a.dat")
+
+        contentResolver.openFileDescriptor(uri, "r")!!.use { fd ->
+            FileInputStream(fd.fileDescriptor).channel.use { channel ->
+                fun readAt(offset: Int): ByteArray {
+                    val buffer = ByteBuffer.allocate(16)
+                    channel.read(buffer, offset.toLong())
+                    return buffer.array()
+                }
+
+                // Open the file in the provider.
+                assertArrayEquals(content.copyOfRange(0, 16), readAt(0))
+
+                startService()
+
+                // The provider handles the start broadcast asynchronously, so keep reading for a
+                // while. Each read is at an offset not read before so it's not served from cache.
+                for (i in 1 until 8) {
+                    Thread.sleep(250)
+
+                    val offset = i * mib
+                    assertArrayEquals(content.copyOfRange(offset, offset + 16), readAt(offset))
+                }
+            }
         }
     }
 
