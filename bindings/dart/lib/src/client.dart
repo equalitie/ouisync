@@ -22,7 +22,7 @@ import 'length_delimited_codec.dart';
 import 'message_codec.dart';
 
 /// Default time after which a request fails when the connection to the server can't be
-/// (re-)established.
+/// established.
 const defaultConnectTimeout = Duration(seconds: 30);
 
 class Client {
@@ -40,11 +40,17 @@ class Client {
   Client._(this._connector);
 
   /// Creates a client of the server with the given [configPath]. The connection is established
-  /// lazily, on the first request, and re-established when lost.
+  /// lazily, on the first request.
   ///
-  /// A request fails if the connection can't be (re-)established within [connectTimeout] (e.g.
-  /// because the server isn't running). If it's `null`, the request waits until the connection is
-  /// established.
+  /// A request fails if the connection can't be established within [connectTimeout] (e.g. because
+  /// the server isn't running). If it's `null`, the request waits until the connection is
+  /// established. [minReconnectDelay] and [maxReconnectDelay] bound the delay between the connect
+  /// attempts.
+  ///
+  /// Once established, the connection is not re-established when lost, because the server state
+  /// tied to it (e.g. open repositories and files, subscriptions) is gone with it. Instead, all
+  /// requests fail with [SocketException] and all subscriptions end with that error. To continue,
+  /// create a new client.
   static Future<Client> connect({
     required String configPath,
     Duration minReconnectDelay = const Duration(milliseconds: 50),
@@ -93,6 +99,7 @@ class Client {
         case _Transitioning():
           await state.future;
         case _Disconnected():
+        case _Lost():
           _state = _Closed();
           return;
         case _Connected():
@@ -113,23 +120,23 @@ class Client {
 
   Future<Response> _invokeWithMessageId(int id, Request request) async {
     final bytes = encodeLengthDelimited(encodeMessage(id, request));
+    final socket = await _ensureConnected();
 
-    while (true) {
-      final socket = await _ensureConnected();
+    // Register the response only once connected, so it isn't left behind when connecting fails.
+    // No response can arrive before the request is sent below.
+    final completer = Completer();
+    final response = completer.future;
+    _responses[id] = completer;
 
-      // Register the response only once connected, so it isn't left behind when connecting fails.
-      // No response can arrive before the request is sent below.
-      final completer = Completer();
-      final response = completer.future;
-      _responses[id] = completer;
-
-      try {
-        socket.add(bytes);
-        return await response;
-      } on SocketException {
-        await _disconnect();
-      }
+    try {
+      socket.add(bytes);
+    } catch (e, st) {
+      // Throws only if the socket has been closed already, e.g. because the connection was lost
+      // while we were waiting for it. Fails also the response registered above.
+      _lose(e is SocketException ? e : _connectionLost(), st);
     }
+
+    return await response;
   }
 
   Future<Socket> _ensureConnected() async {
@@ -165,32 +172,10 @@ class Client {
           completer.complete();
         case _Connected():
           return state.socket;
+        case _Lost():
+          throw _connectionLost();
         case _Closed():
           throw StateError('client closed');
-      }
-    }
-  }
-
-  Future<void> _disconnect() async {
-    while (true) {
-      final state = _state;
-      switch (state) {
-        case _Transitioning():
-          await state.future;
-        case _Disconnected():
-          return;
-        case _Connected():
-          final completer = Completer();
-          _state = _Transitioning(completer.future);
-
-          await state.subscription.cancel();
-          await state.socket.close();
-
-          _state = _Disconnected();
-          completer.complete();
-          return;
-        case _Closed():
-          return;
       }
     }
   }
@@ -249,26 +234,29 @@ class Client {
     }
   }
 
-  void _receiveError(Object error, StackTrace st) {
+  void _receiveError(Object error, StackTrace st) => _lose(error, st);
+
+  void _receiveDone() => _lose(_connectionLost());
+
+  // The connection has been lost: fail all pending requests and subscriptions and don't accept any
+  // new ones.
+  void _lose(Object error, [StackTrace? st]) {
+    final state = _state;
+    if (state is _Connected) {
+      _state = _Lost();
+      // Already disconnected, so just release the resources.
+      unawaited(state.subscription.cancel());
+      state.socket.destroy();
+    }
+
     for (final completer in _responses.takeValues()) {
       completer.completeError(error, st);
     }
 
     for (final sink in _notifications.takeValues()) {
       sink.addError(error, st);
-    }
-  }
-
-  void _receiveDone() {
-    for (final completer in _responses.takeValues()) {
-      completer.completeError(SocketException.closed());
-    }
-
-    for (final sink in _notifications.takeValues()) {
       unawaited(sink.close());
     }
-
-    _state = _Disconnected();
   }
 
   Future<void> _onSubscriptionListen(
@@ -299,6 +287,7 @@ class Client {
           return;
         case _Closed():
         case _Disconnected():
+        case _Lost():
           return;
       }
     }
@@ -306,6 +295,9 @@ class Client {
 }
 
 _minDuration(Duration a, Duration b) => (a < b) ? a : b;
+
+SocketException _connectionLost() =>
+    const SocketException('connection to the server lost');
 
 final class _ServiceEndpoint {
   final InternetAddress address;
@@ -528,6 +520,11 @@ class _Connected extends _SocketState {
   final StreamSubscription<Uint8List> subscription;
 
   const _Connected(this.socket, this.subscription);
+}
+
+// The connection was established but then lost. Terminal, like `_Closed`.
+class _Lost extends _SocketState {
+  const _Lost();
 }
 
 class _Closed extends _SocketState {

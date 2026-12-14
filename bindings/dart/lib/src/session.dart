@@ -9,8 +9,10 @@ class Session extends api.Session {
   /// Creates a new session in this process.
   /// [configPath] is a path to a directory where configuration files shall be stored. If it
   /// doesn't exists, it will be created.
-  /// Requests fail when the connection to the server can't be (re-)established within
+  /// Requests fail when the connection to the server can't be established within
   /// [connectTimeout] (30 seconds by default). If it's `null`, they wait until it is.
+  /// If the connection is lost later, it's not re-established. All requests then fail and all
+  /// subscriptions end with an error (see [Client.connect]). Create a new session to continue.
   static Future<Session> create({
     required String configPath,
     Duration? connectTimeout = defaultConnectTimeout,
