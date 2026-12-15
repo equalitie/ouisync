@@ -568,7 +568,7 @@ class Datagram:
     data: bytes
     addr: str
 
-API_PROTOCOL_VERSION: int = 1
+API_PROTOCOL_VERSION: int = 2
 
 @dataclass
 class FileHandle:

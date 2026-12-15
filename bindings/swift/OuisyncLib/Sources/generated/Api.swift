@@ -864,7 +864,7 @@ public struct Datagram {
     }
 }
 
-public let apiProtocolVersion: Int = 1
+public let apiProtocolVersion: Int = 2
 
 public struct OuisyncFileHandle {
     public let value: UInt64

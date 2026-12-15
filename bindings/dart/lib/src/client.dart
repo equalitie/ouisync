@@ -389,14 +389,20 @@ class _Connector {
     sink.add(clientChallenge);
 
     final serverProof = Digest(await reader.read(proofSize));
-    if (serverProof != hmac.convert(clientChallenge)) {
+    final serverChallenge = await reader.read(challengeSize);
+
+    // Each proof covers its role and both challenges (see `service/src/transport/local/auth.rs`).
+    Digest proof(String label) => hmac.convert([
+          ...label.codeUnits,
+          ...clientChallenge,
+          ...serverChallenge,
+        ]);
+
+    if (serverProof != proof('ouisync-server')) {
       throw PermissionDenied('server authentication failed');
     }
 
-    final serverChallenge = await reader.read(challengeSize);
-    final clientProof = hmac.convert(serverChallenge);
-
-    sink.add(clientProof.bytes);
+    sink.add(proof('ouisync-client').bytes);
   }
 }
 

@@ -173,22 +173,22 @@ internal actor Client {
         let serverProof = serverBytes.prefix(32)
         let serverChallenge = serverBytes.dropFirst(32)
 
+        // Each proof covers its role and both challenges (see `service/src/transport/local/auth.rs`).
+        func proof(_ label: String) -> Data {
+            var message = Data(label.utf8)
+            message.append(contentsOf: clientChallenge)
+            message.append(serverChallenge)
+            return Data(HMAC<SHA256>.authenticationCode(for: message, using: authKey))
+        }
+
         // 3. Verify server proof
-        let expectedProof = HMAC<SHA256>.authenticationCode(
-            for: Data(clientChallenge),
-            using: authKey
-        )
-        guard Data(expectedProof) == Data(serverProof) else {
+        guard proof("ouisync-server") == Data(serverProof) else {
             connection.cancel()
             throw CocoaError(.fileReadNoPermission)
         }
 
         // 4. Send client proof
-        let clientProof = HMAC<SHA256>.authenticationCode(
-            for: Data(serverChallenge),
-            using: authKey
-        )
-        try await send(Data(clientProof))
+        try await send(proof("ouisync-client"))
     }
 
     // MARK: - Frame encoding

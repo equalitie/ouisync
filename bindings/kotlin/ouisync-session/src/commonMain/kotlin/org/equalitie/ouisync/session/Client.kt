@@ -473,15 +473,22 @@ private suspend fun authenticate(socket: Socket, authKey: ByteArray) {
     val serverProof = ByteArray(PROOF_SIZE)
     buffer.get(serverProof)
 
-    if (!MessageDigest.isEqual(serverProof, hmac.doFinal(clientChallenge))) {
-        throw OuisyncException.PermissionDenied()
-    }
-
     val serverChallenge = ByteArray(CHALLENGE_SIZE)
     buffer.get(serverChallenge)
 
-    hmac.init(hmacKey)
-    val clientProof = hmac.doFinal(serverChallenge)
+    // Each proof covers its role and both challenges (see `service/src/transport/local/auth.rs`).
+    fun proof(label: String): ByteArray {
+        hmac.init(hmacKey)
+        hmac.update(label.toByteArray(Charsets.US_ASCII))
+        hmac.update(clientChallenge)
+        return hmac.doFinal(serverChallenge)
+    }
+
+    if (!MessageDigest.isEqual(serverProof, proof("ouisync-server"))) {
+        throw OuisyncException.PermissionDenied()
+    }
+
+    val clientProof = proof("ouisync-client")
 
     buffer.limit(CHALLENGE_SIZE)
     buffer.rewind()

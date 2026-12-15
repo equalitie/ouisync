@@ -818,7 +818,7 @@ inline bool operator != (const Datagram& lhs, const Datagram& rhs) {
     return !(lhs == rhs);
 }
 
-const int64_t API_PROTOCOL_VERSION = 1;
+const int64_t API_PROTOCOL_VERSION = 2;
 
 struct FileHandle {
     size_t value;

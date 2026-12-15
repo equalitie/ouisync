@@ -621,30 +621,34 @@ void authenticate(Socket& socket, const std::vector<uint8_t>& auth_key, asio::yi
     std::vector<uint8_t> client_challenge(challenge_size);
     std::generate(client_challenge.begin(), client_challenge.end(), [&] () { return dist(rng); });
 
-    // Authenticate server to the client:
     // * Send client_challenge
-    // * Receive server_proof
-    // * Ensure server_proof == HMAC(auth_key ++ client_challenge)
+    // * Receive server_proof and server_challenge
     asio::async_write(socket, asio::buffer(client_challenge), yield);
 
     std::vector<uint8_t> server_proof(proof_size);
     asio::async_read(socket, asio::buffer(server_proof), yield);
 
-    Hmac hmac(auth_key.data(), auth_key.size());
-    hmac.update(client_challenge.data(), client_challenge.size());
+    std::vector<uint8_t> server_challenge(challenge_size);
+    asio::async_read(socket, asio::buffer(server_challenge), yield);
 
-    if (!std::ranges::equal(hmac.result(), server_proof)) {
+    // Each proof covers its role and both challenges (see `service/src/transport/local/auth.rs`).
+    auto proof = [&] (std::string_view label) {
+        Hmac hmac(auth_key.data(), auth_key.size());
+        hmac.update(label.data(), label.size());
+        hmac.update(client_challenge.data(), client_challenge.size());
+        hmac.update(server_challenge.data(), server_challenge.size());
+        return hmac.result();
+    };
+
+    // Authenticate server to the client:
+    // * Ensure server_proof == HMAC(auth_key, "ouisync-server" ++ client_challenge ++ server_challenge)
+    if (!std::ranges::equal(proof("ouisync-server"), server_proof)) {
         throw_error(error::auth, "Server failed to authenticate");
     }
 
     // Authenticate client to the server:
-    // * Receive server_challenge
-    // * Send client_proof = HMAC(auth_key ++ server_challenge)
-    std::vector<uint8_t> server_challenge(challenge_size);
-    asio::async_read(socket, asio::buffer(server_challenge), yield);
-    hmac = Hmac(auth_key.data(), auth_key.size());
-    hmac.update(server_challenge.data(), server_challenge.size());
-    Digest client_proof = hmac.result();
+    // * Send client_proof = HMAC(auth_key, "ouisync-client" ++ client_challenge ++ server_challenge)
+    Digest client_proof = proof("ouisync-client");
 
     asio::async_write(socket, asio::buffer(client_proof), yield);
 }

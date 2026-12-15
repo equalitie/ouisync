@@ -93,12 +93,16 @@ class Client:
         server_proof = await self._recv_exact(AUTH_PROOF_SIZE)
         server_challenge = await self._recv_exact(AUTH_CHALLENGE_SIZE)
 
-        expected_proof = hmac.new(auth_key, client_challenge, hashlib.sha256).digest()
-        if not hmac.compare_digest(server_proof, expected_proof):
+        # Each proof covers its role and both challenges (see `service/src/transport/local/auth.rs`).
+        def proof(label: bytes) -> bytes:
+            return hmac.new(
+                auth_key, label + client_challenge + server_challenge, hashlib.sha256
+            ).digest()
+
+        if not hmac.compare_digest(server_proof, proof(b"ouisync-server")):
             raise OuisyncError(ErrorCode.PERMISSION_DENIED, "server proof did not match")
 
-        client_proof = hmac.new(auth_key, server_challenge, hashlib.sha256).digest()
-        self._writer.write(client_proof)
+        self._writer.write(proof(b"ouisync-client"))
         await self._writer.drain()
 
     async def _recv_exact(self, n: int) -> bytes:
