@@ -539,6 +539,7 @@ async fn merge_with_remote_updated_after_directory_loaded() {
         .await
         .unwrap();
 
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     assert!(
         !(local_vv >= remote_vv) || local_content == content_remote,
         "remote changes lost: local branch {local_vv:?} happens-after remote branch {remote_vv:?} \
