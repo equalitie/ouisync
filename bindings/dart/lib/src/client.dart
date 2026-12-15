@@ -70,15 +70,15 @@ class Client {
     return controller.stream.cast();
   }
 
-  /// Closes the connection. Requests waiting for a response fail with [StateError] and
-  /// subscriptions end.
+  /// Closes the connection. Subscriptions end. Requests waiting for a response never complete
+  /// (failing them would surface as errors in code which issued them without waiting for the
+  /// result).
   Future<void> close() async {
     final state = _state;
     _state = const _Closed();
 
-    for (final completer in _responses.takeValues()) {
-      completer.completeError(StateError('client closed'));
-    }
+    // Just drop them, so they don't keep the code waiting for them alive.
+    _responses.clear();
 
     for (final sink in _notifications.takeValues()) {
       unawaited(sink.close());

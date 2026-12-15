@@ -314,9 +314,9 @@ void main() {
     }
   });
 
-  // Closing the client fails the requests waiting for a response and ends the subscriptions,
-  // including those whose subscribe request hasn't been answered yet.
-  test('close fails pending requests and ends subscriptions', () async {
+  // Closing the client ends the subscriptions, including those whose subscribe request hasn't been
+  // answered yet. Requests waiting for a response are dropped without completing.
+  test('close ends subscriptions and drops pending requests', () async {
     final configPath = '${temp.path}/config';
     final server = await _bindUnresponsiveServer(
       configPath,
@@ -326,10 +326,13 @@ void main() {
     try {
       final client = await Client.connect(configPath: configPath);
 
-      final request = expectLater(
-        client.invoke(RequestSessionGetStoreDirs()),
-        throwsA(isA<StateError>()),
+      var requestCompleted = false;
+      unawaited(
+        client
+            .invoke(RequestSessionGetStoreDirs())
+            .whenComplete(() => requestCompleted = true),
       );
+
       final subscription = expectLater(
         client.subscribe(
           RequestSessionSubscribeToStateMonitor(path: <MonitorId>[]),
@@ -339,11 +342,15 @@ void main() {
 
       // Let the requests be sent.
       await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(client.pendingRequestCount, 2);
 
       await client.close();
 
-      await request.timeout(const Duration(seconds: 5));
       await subscription.timeout(const Duration(seconds: 5));
+
+      expect(client.pendingRequestCount, 0);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(requestCompleted, isFalse);
     } finally {
       await server.close();
     }
