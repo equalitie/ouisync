@@ -145,9 +145,7 @@ void main() {
     });
   }
 
-  // Connecting to TCP service address with missing or zero port must fail. The endpoint is read on
-  // every connection attempt and an invalid one is retried (the service might not have written the
-  // actual port yet), so the error surfaces once the connect timeout expires.
+  // Connecting to TCP service address with missing or zero port must fail.
   for (final endpoint in ['127.0.0.1', '127.0.0.1:0', '[::1]', '[::1]:0']) {
     test('connect tcp invalid port ($endpoint)', () async {
       final configPath = '${temp.path}/config';
@@ -158,19 +156,10 @@ void main() {
         json.encode('tcp://$endpoint?auth_key=${_randomHex(64)}'),
       );
 
-      final client = await Client.connect(
-        configPath: configPath,
-        connectTimeout: const Duration(milliseconds: 500),
+      await expectLater(
+        Client.connect(configPath: configPath),
+        throwsA(isA<FormatException>()),
       );
-
-      try {
-        await expectLater(
-          client.invoke(RequestSessionGetStoreDirs()),
-          throwsA(isA<FormatException>()),
-        );
-      } finally {
-        await client.close();
-      }
     });
   }
 
@@ -220,21 +209,14 @@ void main() {
       ),
     );
 
-    final client = await Client.connect(configPath: configPath);
-
     try {
-      // Repeat to check the client recovers from the failed connection attempt instead of getting
-      // stuck.
-      for (var i = 0; i < 2; ++i) {
-        await expectLater(
-          client.invoke(RequestSessionGetStoreDirs()),
-          throwsA(isA<Unsupported>()),
-        );
-      }
+      await expectLater(
+        Client.connect(configPath: configPath),
+        throwsA(isA<Unsupported>()),
+      );
 
-      expect(clientVersions, equals([apiProtocolVersion, apiProtocolVersion]));
+      expect(clientVersions, equals([apiProtocolVersion]));
     } finally {
-      await client.close();
       await server.close();
     }
   });
@@ -261,13 +243,11 @@ void main() {
     }
   });
 
-  // When the server is restarted on a different port, the client reconnects to the new port (read
-  // from the endpoint file).
-  test('reconnect to a different port', () async {
+  // Once established, a lost connection isn't re-established, even if the server comes back. The
+  // service state tied to the connection (open repositories and files, subscriptions) is gone with
+  // it, so it's up to the user of the client to create a new one.
+  test('no reconnect after the connection is lost', () async {
     final configPath = '${temp.path}/config';
-    final authKey = _randomHex(64);
-
-    await _writeTcpEndpoint(configPath, port: 0, authKey: authKey);
 
     final server = Server.create(configPath: configPath);
     await server.start();
@@ -281,26 +261,17 @@ void main() {
       );
 
       await server.stop();
-
-      // Make the restarted server bind to a random (different) port. It then writes the new port
-      // to the endpoint file.
-      final oldPort = (await _readTcpEndpoint(configPath)).port;
-      await _writeTcpEndpoint(configPath, port: 0, authKey: authKey);
-
       await server.start();
 
-      final newPort = (await _readTcpEndpoint(configPath)).port;
-      expect(newPort, isNot(oldPort));
-
-      expect(
-        await client
+      await expectLater(
+        client
             .invoke(RequestSessionGetStoreDirs())
             .timeout(const Duration(seconds: 10)),
-        isA<ResponsePaths>(),
+        throwsA(isA<ConnectionLost>()),
       );
     } finally {
-      // `close` hangs while the client is still trying to reconnect, so don't wait for it forever
-      // (to report the actual failure instead of the test timing out).
+      // Don't wait forever in case the client is trying to reconnect, to report the actual failure
+      // instead of the test timing out.
       await client.close().timeout(
         const Duration(seconds: 5),
         onTimeout: () {},
@@ -309,59 +280,97 @@ void main() {
     }
   });
 
-  // Without a running server, a request fails after the connect timeout. The client stays usable,
-  // so a later request succeeds once the server is running.
-  test('connect timeout', () async {
+  // When the connection is lost, subscriptions end with an error (rather than just finishing), so
+  // it can be told apart from the service ending the subscription.
+  test('subscription fails when the connection is lost', () async {
     final configPath = '${temp.path}/config';
-    final client = await Client.connect(
-      configPath: configPath,
-      connectTimeout: const Duration(milliseconds: 500),
-    );
-
-    await expectLater(
-      client.invoke(RequestSessionGetStoreDirs()),
-      throwsA(isA<io.FileSystemException>()),
-    );
-
-    // The failed request isn't left behind.
-    expect(client.pendingRequestCount, 0);
 
     final server = Server.create(configPath: configPath);
     await server.start();
 
+    final client = await Client.connect(configPath: configPath);
+
     try {
-      expect(
-        await client.invoke(RequestSessionGetStoreDirs()),
-        isA<ResponsePaths>(),
+      final events = client.subscribe(
+        RequestSessionSubscribeToStateMonitor(path: <MonitorId>[]),
       );
+      final expectation = expectLater(
+        events,
+        emitsThrough(emitsError(isA<ConnectionLost>())),
+      );
+
+      // Make sure the subscription is established before the connection is lost.
+      await client.invoke(RequestSessionGetStoreDirs());
+
+      await server.stop();
+
+      await expectation.timeout(const Duration(seconds: 10));
     } finally {
-      await client.close();
+      await client.close().timeout(
+        const Duration(seconds: 5),
+        onTimeout: () {},
+      );
       await server.stop();
     }
   });
 
-  // Closing the client while it's trying to connect doesn't wait for the connection attempts to
-  // succeed or time out, and the pending request fails.
-  test('close while connecting', () async {
+  // Closing the client ends the subscriptions, including those whose subscribe request hasn't been
+  // answered yet. Requests waiting for a response are dropped without completing.
+  test('close ends subscriptions and drops pending requests', () async {
     final configPath = '${temp.path}/config';
-    final client = await Client.connect(
-      configPath: configPath,
-      connectTimeout: null,
+    final server = await _bindUnresponsiveServer(
+      configPath,
+      '${temp.path}/ouisync.sock',
     );
 
-    // No server is running, so this keeps trying to connect.
-    final request = expectLater(
-      client.invoke(RequestSessionGetStoreDirs()),
-      throwsA(isA<StateError>()),
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    try {
+      final client = await Client.connect(configPath: configPath);
 
-    await client.close().timeout(const Duration(seconds: 5));
-    await request;
+      var requestCompleted = false;
+      unawaited(
+        client
+            .invoke(RequestSessionGetStoreDirs())
+            .whenComplete(() => requestCompleted = true),
+      );
+
+      final subscription = expectLater(
+        client.subscribe(
+          RequestSessionSubscribeToStateMonitor(path: <MonitorId>[]),
+        ),
+        emitsDone,
+      );
+
+      // Let the requests be sent.
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(client.pendingRequestCount, 2);
+
+      await client.close();
+
+      await subscription.timeout(const Duration(seconds: 5));
+
+      expect(client.pendingRequestCount, 0);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(requestCompleted, isFalse);
+    } finally {
+      await server.close();
+    }
+  });
+
+  // Connecting makes a single attempt and fails right away if the server isn't running. Waiting
+  // for the server is up to the caller.
+  test('connect without a running server', () async {
+    final configPath = '${temp.path}/config';
+
+    await expectLater(
+      Client.connect(
+        configPath: configPath,
+      ).timeout(const Duration(seconds: 5)),
+      throwsA(isA<io.FileSystemException>()),
+    );
   });
 
   // A connection closed by the server during authentication (e.g. because the server is being
-  // stopped) is a connection error, so it's retried like any other.
+  // stopped) is a connection error.
   test('connection closed during authentication', () async {
     final configPath = '${temp.path}/config';
 
@@ -393,18 +402,12 @@ void main() {
 
     await _writeTcpEndpoint(configPath, port: server.port, authKey: '00' * 32);
 
-    final client = await Client.connect(
-      configPath: configPath,
-      connectTimeout: const Duration(seconds: 1),
-    );
-
     try {
       await expectLater(
-        client.invoke(RequestSessionGetStoreDirs()),
+        Client.connect(configPath: configPath),
         throwsA(isA<io.SocketException>()),
       );
     } finally {
-      await client.close();
       await server.close();
     }
   });
@@ -436,6 +439,38 @@ String _randomHex(int length) {
   ).join();
 }
 
+// Fake server listening on a unix socket at [socketPath] which negotiates the protocol version and
+// then never responds to anything.
+Future<io.ServerSocket> _bindUnresponsiveServer(
+  String configPath,
+  String socketPath,
+) async {
+  final server = await io.ServerSocket.bind(
+    io.InternetAddress(socketPath, type: io.InternetAddressType.unix),
+    0,
+  );
+
+  server.listen((socket) {
+    var negotiated = false;
+
+    socket.listen((_) {
+      if (!negotiated) {
+        negotiated = true;
+        socket.add(
+          (ByteData(8)..setUint64(0, apiProtocolVersion, Endian.big)).buffer
+              .asUint8List(),
+        );
+      }
+    });
+  });
+
+  final conf = io.File('$configPath/local_endpoint.conf');
+  await conf.create(recursive: true);
+  await conf.writeAsString(json.encode('unix://$socketPath'));
+
+  return server;
+}
+
 Future<void> _writeTcpEndpoint(
   String configPath, {
   required int port,
@@ -453,9 +488,4 @@ Future<void> _writeTcpEndpoint(
       ).toString(),
     ),
   );
-}
-
-Future<Uri> _readTcpEndpoint(String configPath) async {
-  final conf = io.File('$configPath/local_endpoint.conf');
-  return Uri.parse(json.decode(await conf.readAsString()) as String);
 }
