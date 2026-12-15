@@ -540,8 +540,10 @@ async fn merge_with_remote_updated_after_directory_loaded() {
         .unwrap();
 
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    let remote_changes_kept = !(local_vv >= remote_vv) || local_content == content_remote;
+
     assert!(
-        !(local_vv >= remote_vv) || local_content == content_remote,
+        remote_changes_kept,
         "remote changes lost: local branch {local_vv:?} happens-after remote branch {remote_vv:?} \
          but local file content is {:?}",
         String::from_utf8_lossy(&local_content),
