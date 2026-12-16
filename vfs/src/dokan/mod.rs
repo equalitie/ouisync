@@ -178,8 +178,7 @@ impl VirtualFilesystem {
 
     #[instrument(
         skip(self),
-        fields(path, is_directory, create_disposition, delete_on_close),
-        err(Debug)
+        fields(path, is_directory, create_disposition, delete_on_close)
     )]
     async fn create_entry(
         &self,
@@ -313,7 +312,7 @@ impl VirtualFilesystem {
 
     // https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilea
     // https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile
-    #[instrument(skip_all, fields(?file_name), err(Debug))]
+    #[instrument(skip_all, fields(?file_name))]
     #[allow(clippy::too_many_arguments)]
     async fn async_create_file<'c, 'h: 'c>(
         &'h self,
@@ -464,7 +463,7 @@ impl VirtualFilesystem {
             .block_on(self.async_close_file(file_name, info, context))
     }
 
-    #[instrument(skip_all, fields(?_file_name, offset), err(Debug))]
+    #[instrument(skip_all, fields(?_file_name, offset))]
     async fn async_read_file<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -505,7 +504,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?_file_name, offset), err(Debug))]
+    #[instrument(skip_all, fields(?_file_name, offset))]
     async fn async_write_file<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -553,7 +552,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?_file_name), err(Debug))]
+    #[instrument(skip_all, fields(?_file_name))]
     async fn async_flush_file_buffers<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -584,7 +583,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?file_name), err(Debug))]
+    #[instrument(skip_all, fields(?file_name))]
     async fn async_get_file_information<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         file_name: &U16CStr,
@@ -631,7 +630,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?file_name), err(Debug))]
+    #[instrument(skip_all, fields(?file_name))]
     async fn async_find_files<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         file_name: &U16CStr,
@@ -656,7 +655,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?file_name), err(Debug))]
+    #[instrument(skip_all, fields(?file_name))]
     async fn async_find_files_with_pattern<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         file_name: &U16CStr,
@@ -690,7 +689,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?_file_name, file_attributes = file_attribute_to_string(_file_attributes)), err(Debug))]
+    #[instrument(skip_all, fields(?_file_name, file_attributes = file_attribute_to_string(_file_attributes)))]
     async fn async_set_file_attributes<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -714,7 +713,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?_file_name), err(Debug))]
+    #[instrument(skip_all, fields(?_file_name))]
     async fn async_set_file_time<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -749,7 +748,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?_file_name), err(Debug))]
+    #[instrument(skip_all, fields(?_file_name))]
     async fn async_delete_file<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -773,7 +772,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?file_name), err(Debug))]
+    #[instrument(skip_all, fields(?file_name))]
     async fn async_delete_directory<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         file_name: &U16CStr,
@@ -808,7 +807,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?file_name, ?new_file_name), err(Debug))]
+    #[instrument(skip_all, fields(?file_name, ?new_file_name))]
     async fn async_move_file<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         file_name: &U16CStr,
@@ -875,7 +874,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?file_name), err(Debug))]
+    #[instrument(skip_all, fields(?file_name))]
     async fn async_set_end_of_file<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         file_name: &U16CStr,
@@ -901,7 +900,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?_file_name), err(Debug))]
+    #[instrument(skip_all, fields(?_file_name))]
     async fn async_set_allocation_size<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -967,7 +966,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip(self, _info), err(Debug))]
+    #[instrument(skip(self, _info))]
     async fn async_get_disk_free_space<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _info: &OperationInfo<'c, 'h, Super>,
@@ -1007,7 +1006,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip(self, _info), err(Debug))]
+    #[instrument(skip(self, _info))]
     async fn async_get_volume_information<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _info: &OperationInfo<'c, 'h, Super>,
@@ -1034,7 +1033,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip(self, _mount_point, _info), err(Debug))]
+    #[instrument(skip(self, _mount_point, _info))]
     async fn async_mounted<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _mount_point: &U16CStr,
@@ -1053,7 +1052,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip(self, _info), err(Debug))]
+    #[instrument(skip(self, _info))]
     async fn async_unmounted<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _info: &OperationInfo<'c, 'h, Super>,

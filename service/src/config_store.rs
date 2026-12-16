@@ -77,7 +77,7 @@ where
 }
 
 impl<T> ConfigEntry<'_, T> {
-    #[instrument(name = "config.set", skip_all, fields(key = self.key.name), err(Debug))]
+    #[instrument(name = "config.set", skip_all, fields(key = self.key.name))]
     pub async fn set<U>(&self, value: &U) -> Result<(), ConfigError>
     where
         T: Borrow<U>,
