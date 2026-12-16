@@ -3119,6 +3119,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ouisync-redact"
+version = "0.10.2"
+dependencies = [
+ "blake3",
+ "rand 0.10.3",
+]
+
+[[package]]
 name = "ouisync-repo-tool"
 version = "0.11.0"
 dependencies = [
