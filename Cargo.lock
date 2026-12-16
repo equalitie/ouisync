@@ -3124,6 +3124,8 @@ version = "0.10.2"
 dependencies = [
  "blake3",
  "rand 0.10.3",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -3172,6 +3174,7 @@ dependencies = [
  "ouisync-api-parser",
  "ouisync-macros",
  "ouisync-net",
+ "ouisync-redact",
  "ouisync-tracing-fmt",
  "ouisync-vfs",
  "paranoid-android",

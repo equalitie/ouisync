@@ -17,6 +17,7 @@ mod output;
 pub use color::{LogColor, ParseLogColorError};
 pub use format::{LogFormat, ParseLogFormatError};
 
+use ouisync_redact::RedactLayer;
 use std::{
     env,
     panic::{self, PanicHookInfo},
@@ -28,7 +29,7 @@ use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitEx
 pub fn init(format: LogFormat, color: LogColor) -> bool {
     let result = tracing_subscriber::registry()
         .with(create_log_filter())
-        .with(output::layer(format, color))
+        .with(RedactLayer::new(output::layer(format, color)))
         .try_init();
 
     // `Err` here means the logger is already initialized. Use it to ensure the panic hook is set up only once.

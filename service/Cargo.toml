@@ -46,6 +46,7 @@ serde                       = { workspace = true }
 serde_bytes                 = { workspace = true }
 serde_json                  = { workspace = true }
 ouisync-net                 = { path = "../net" }
+ouisync-redact              = { path = "../redact", features = ["layer"] }
 scoped_task                 = { path = "../scoped_task" }
 sha2                        = { workspace = true }
 slab                        = { workspace = true }
