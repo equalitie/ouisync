@@ -1,34 +1,31 @@
 //! Redaction of sensitive values in logs.
 //!
-//! [`Redacted`] wraps a value and, when it's formatted (via either [`Display`] or [`Debug`]) as
-//! part of a log record at level `ERROR`, `WARN` or `INFO`, outputs an opaque token instead of the
-//! value itself. At levels `DEBUG` and `TRACE` the value is output unredacted.
+//! [`Redacted`] wraps a value and, when it's formatted (via either [`Display`] or [`Debug`]),
+//! outputs either an opaque token instead of the value itself (redacted mode, the default) or the
+//! value itself (unredacted mode).
 //!
 //! ```
-//! use ouisync_redact::Redacted;
+//! use ouisync_redact::{Redacted, with_redaction};
 //! use std::net::Ipv4Addr;
 //!
 //! let addr = Redacted::new(Ipv4Addr::new(192, 168, 1, 1));
 //!
-//! tracing::info!(%addr, "connected");  // addr=<7a3f09c2e14b> (for example)
-//! tracing::debug!(%addr, "connected"); // addr=192.168.1.1
+//! assert_ne!(addr.to_string(), "192.168.1.1"); // e.g. "<7a3f09c2e14b>"
+//! assert_eq!(with_redaction(false, || addr.to_string()), "192.168.1.1");
 //! ```
 //!
-//! # Level detection
+//! # Redaction mode
 //!
-//! A `Display`/`Debug` impl can't see the level of the record it's being formatted for. Instead,
-//! the level is communicated through a thread-local that is set while the record is being
-//! formatted:
+//! Whether values are redacted is controlled by a thread-local flag, which is on by default:
 //!
-//! - Wrap the formatting layer of the subscriber in [`RedactLayer`] (requires the `layer`
-//!   feature). It sets the level of the event (or span) while the inner layer processes it.
-//! - Or set the level manually for a custom sink using [`with_level`].
+//! - Wrap the formatting layer of a `tracing` subscriber in `RedactLayer` (requires the `layer`
+//!   feature). It turns redaction on or off according to the level of the event (or span) being
+//!   processed. By default, records at levels `ERROR`, `WARN` and `INFO` are redacted and records
+//!   at levels `DEBUG` and `TRACE` are not (configurable).
+//! - Or set the mode manually for a custom sink using [`with_redaction`].
 //!
-//! When no level is set (e.g. the value is formatted with `to_string()`, `println!`, or by a
-//! subscriber that is not wrapped in [`RedactLayer`]), the value is **redacted**.
-//!
-//! Note that span fields are formatted (and cached) when the span is created or recorded, so they
-//! are redacted according to the level of the span, not of the events inside it.
+//! Outside of those (e.g. the value is formatted with `to_string()`, `println!`, or by a
+//! subscriber that is not wrapped in `RedactLayer`), the value is **redacted**.
 //!
 //! # The token
 //!
@@ -62,7 +59,6 @@ use std::{
     fmt::{self, Debug, Display, Write},
     sync::LazyLock,
 };
-use tracing::Level;
 
 /// Number of bytes of the keyed hash included in the token.
 const TOKEN_LEN: usize = 6;
@@ -71,39 +67,35 @@ const TOKEN_LEN: usize = 6;
 static KEY: LazyLock<[u8; blake3::KEY_LEN]> = LazyLock::new(rand::random);
 
 thread_local! {
-    /// Level of the log record currently being formatted on this thread, if any.
-    static LEVEL: Cell<Option<Level>> = const { Cell::new(None) };
+    /// Whether `Redacted` values formatted on this thread are currently redacted.
+    static REDACT: Cell<bool> = const { Cell::new(true) };
 }
 
-/// Runs `f` with the current log level set to `level`. Any [`Redacted`] value formatted inside
-/// `f` (on the current thread) is redacted or not according to this level. The previous level is
-/// restored afterwards (also on panic).
-pub fn with_level<R>(level: Level, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<Level>);
+/// Runs `f` with redaction turned on (`redact == true`) or off (`redact == false`) for any
+/// [`Redacted`] value formatted inside `f` on the current thread. The previous mode is restored
+/// afterwards (also on panic).
+pub fn with_redaction<R>(redact: bool, f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
 
     impl Drop for Restore {
         fn drop(&mut self) {
-            LEVEL.set(self.0);
+            REDACT.set(self.0);
         }
     }
 
-    let _restore = Restore(LEVEL.replace(Some(level)));
+    let _restore = Restore(REDACT.replace(redact));
     f()
 }
 
-/// Whether values should be redacted given the current level.
+/// Whether values are currently redacted on this thread.
 fn should_redact() -> bool {
-    match LEVEL.get() {
-        Some(level) => level != Level::DEBUG && level != Level::TRACE,
-        None => true,
-    }
+    REDACT.get()
 }
 
-/// Wrapper whose [`Display`] and [`Debug`] impls output an opaque token instead of the wrapped
-/// value when formatted at levels `ERROR`, `WARN` or `INFO` (or outside of any log record), and
-/// the value itself at levels `DEBUG` and `TRACE`. Each impl uses only the corresponding impl of
-/// the inner value, both for the token and for the unredacted output. See the [crate docs](crate)
-/// for details.
+/// Wrapper whose [`Display`] and [`Debug`] impls output either an opaque token (when redaction is
+/// on, the default) or the wrapped value itself (when redaction is off). Each impl uses only the
+/// corresponding impl of the inner value, both for the token and for the unredacted output. See
+/// the [crate docs](crate) for details.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Redacted<T>(T);
 
@@ -256,7 +248,7 @@ mod tests {
         assert_eq!(format!("{debug:?}"), redact("OnlyDebug(1)").to_string());
         assert_eq!(format!("{display}"), redact(1).to_string());
 
-        with_level(Level::DEBUG, || {
+        with_redaction(false, || {
             assert_eq!(format!("{debug:?}"), "OnlyDebug(1)");
             assert_eq!(format!("{display}"), "1");
         });
@@ -266,7 +258,7 @@ mod tests {
     fn unredacted_uses_inner_display_and_debug() {
         let r = redact("secret");
 
-        with_level(Level::DEBUG, || {
+        with_redaction(false, || {
             assert_eq!(format!("{r}"), "secret");
             assert_eq!(format!("{r:?}"), "\"secret\"");
         });
@@ -276,7 +268,7 @@ mod tests {
     fn unredacted_forwards_format_flags() {
         let r = redact(42u32);
 
-        with_level(Level::DEBUG, || {
+        with_redaction(false, || {
             assert_eq!(format!("{r:>5}"), "   42");
             assert_eq!(format!("{r:#?}"), format!("{:#?}", 42u32));
         });
@@ -302,32 +294,27 @@ mod tests {
     }
 
     #[test]
-    fn redacted_by_level() {
+    fn redacted_by_default() {
         let value = redact("192.168.1.1");
-        let token = value.to_string();
 
-        for level in [Level::ERROR, Level::WARN, Level::INFO] {
-            assert_eq!(with_level(level, || value.to_string()), token, "{level}");
-        }
-
-        for level in [Level::DEBUG, Level::TRACE] {
-            assert_eq!(
-                with_level(level, || value.to_string()),
-                "192.168.1.1",
-                "{level}"
-            );
-        }
+        assert!(should_redact());
+        assert_ne!(value.to_string(), "192.168.1.1");
+        assert_eq!(
+            with_redaction(true, || value.to_string()),
+            value.to_string()
+        );
+        assert_eq!(with_redaction(false, || value.to_string()), "192.168.1.1");
     }
 
     #[test]
-    fn with_level_nests_and_restores() {
+    fn with_redaction_nests_and_restores() {
         let value = redact("foo");
         let token = value.to_string();
 
-        with_level(Level::DEBUG, || {
+        with_redaction(false, || {
             assert_eq!(value.to_string(), "foo");
 
-            with_level(Level::INFO, || {
+            with_redaction(true, || {
                 assert_eq!(value.to_string(), token);
             });
 
@@ -338,8 +325,8 @@ mod tests {
     }
 
     #[test]
-    fn with_level_restores_on_panic() {
-        let result = std::panic::catch_unwind(|| with_level(Level::DEBUG, || panic!()));
+    fn with_redaction_restores_on_panic() {
+        let result = std::panic::catch_unwind(|| with_redaction(false, || panic!()));
         assert!(result.is_err());
         assert!(should_redact());
     }
