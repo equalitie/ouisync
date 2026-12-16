@@ -241,22 +241,23 @@ projects try the changes before the release, which then has the same version wit
    Choose the branch, `release-candidate` or `release`, and optionally a specific commit (the head
    of the branch by default). The workflow checks that the CI passed for that commit, builds the
    packages from it (the native libraries for all the platforms, the Kotlin and the Python packages)
-   and creates the GitHub release with the packages attached, together with its tag (`v1.2.3-rc.1`
-   or `v1.2.3`). Release candidates are marked as pre-releases.
-4. Publish the packages to Maven Central (see below).
+   and creates a draft GitHub release (`v1.2.3-rc.1` or `v1.2.3`) with the packages attached.
+   Release candidates are marked as pre-releases.
+4. Review the draft on GitHub and publish it. This also creates its tag. There can be only one
+   draft for a version at a time: to redo it, delete the draft and run the workflow again.
+5. Publish the packages to Maven Central (see below).
 
 ### Publishing
 
 `publish.sh` downloads the packages from a GitHub release, signs them and publishes them to Maven
-Central, so the published packages are exactly the ones built on CI. Before uploading, it shows what's
-going to be published and asks for confirmation. Publishing can't be undone.
+Central, so the published packages are exactly the ones built on CI. The release has to be published
+on GitHub (not a draft). Before uploading, the script shows what's going to be published and asks for
+confirmation. Publishing can't be undone.
 
-- `./publish.sh --all` to publish all the packages from the latest release.
-- `./publish.sh --tag v1.2.3-rc.1 --all` to publish a release candidate (the latest release doesn't
-  include release candidates, so its tag has to be given).
-- `./publish.sh --tag v1.2.3 session service-jvm` to publish only some packages from a specific
-  release.
-- `./publish.sh --dry-run --all` to create the signed bundle without uploading it.
+- `./publish.sh --tag v1.2.3 --all` to publish all the packages from a release (or
+  `--tag v1.2.3-rc.1` for a release candidate).
+- `./publish.sh --tag v1.2.3 session service-jvm` to publish only some packages.
+- `./publish.sh --tag v1.2.3 --dry-run --all` to create the signed bundle without uploading it.
 - `--yes` to publish without asking for confirmation.
 
 After publishing, it may take a while until builds can resolve the new version.

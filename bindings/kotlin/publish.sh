@@ -40,14 +40,13 @@ jvm_native_libs=(
 usage() {
     echo "Usage:"
     echo ""
-    echo "  $program [OPTIONS] <PACKAGE>..."
-    echo "  $program [OPTIONS] --all"
+    echo "  $program [OPTIONS] --tag <TAG> <PACKAGE>..."
+    echo "  $program [OPTIONS] --tag <TAG> --all"
     echo "  $program --help"
     echo ""
     echo "Options:"
-    echo "  -t, --tag <TAG>  GitHub release to publish the packages from (default: the latest"
-    echo "                   release, which doesn't include pre-releases, so use this option to"
-    echo "                   publish a release candidate)"
+    echo "  -t, --tag <TAG>  GitHub release to publish the packages from (required, e.g. v1.2.3 or"
+    echo "                   v1.2.3-rc.1). The release must be published (not a draft)."
     echo "  -y, --yes        Don't ask for confirmation before publishing"
     echo "  -n, --dry-run    Create the signed bundle but don't upload it"
     echo ""
@@ -75,20 +74,15 @@ check_dependencies() {
     fi
 }
 
-latest_tag() {
-    # `releases/latest` redirects to `releases/tag/<tag>`. This avoids the GitHub API (and its
-    # rate limits and JSON parsing).
-    local url
-    url=$(curl -sSLf -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")
-    echo "${url##*/}"
-}
-
 # Prints the download urls of all the kotlin package archives attached to the release.
 release_asset_urls() {
     local tag=$1
 
-    curl -sSLf -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases/tags/$tag" \
-        | { grep -o '"browser_download_url": *"[^"]*\.kotlin\.tar\.gz"' || true; } \
+    local release
+    release=$(curl -sSLf -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases/tags/$tag") \
+        || fail "release $tag not found (it must exist and be published, drafts can't be used)"
+
+    { grep -o '"browser_download_url": *"[^"]*\.kotlin\.tar\.gz"' <<< "$release" || true; } \
         | sed 's/.*"\(https:[^"]*\)"$/\1/'
 }
 
@@ -312,6 +306,8 @@ if [ ${#packages[@]} -eq 0 ]; then
     exit 1
 fi
 
+[ -n "$tag" ] || fail "missing --tag (the GitHub release to publish the packages from)"
+
 check_dependencies
 
 work_dir=$(mktemp -d)
@@ -333,12 +329,6 @@ cleanup() {
 trap cleanup EXIT
 
 # Download
-
-if [ -z "$tag" ]; then
-    tag=$(latest_tag)
-
-    [[ "$tag" == v* ]] || fail "failed to determine the latest release"
-fi
 
 info "Publishing packages from release $tag: ${packages[*]}"
 

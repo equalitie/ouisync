@@ -1,8 +1,10 @@
 name: Release
 
 # Creates a release (or a release candidate) of the commit selected when running this workflow
-# manually: checks that the CI passed for that commit, builds the packages from it and creates the
-# GitHub release together with its tag.
+# manually: checks that the CI passed for that commit, builds the packages from it and creates a
+# draft GitHub release with them. Review the draft and publish it on GitHub, which also creates its
+# tag. There can be only one draft for a version at a time: publish or delete it before running this
+# workflow again for the same version.
 #
 # The version is the one in the top-level Cargo.toml, followed by `-rc.<N>` for release candidates
 # (N being the next unused number). Bump the version in Cargo.toml (in a normal commit) before the
@@ -35,7 +37,8 @@ jobs:
         runs-on: ubuntu-24.04
         permissions:
             actions: read
-            contents: read
+            # Needed to see the draft releases.
+            contents: write
         outputs:
             commit: ${{ steps.commit.outputs.commit }}
             tag: ${{ steps.version.outputs.tag }}
@@ -67,6 +70,7 @@ jobs:
             - name: Determine version
               id: version
               env:
+                  GH_TOKEN: ${{ github.token }}
                   KIND: ${{ inputs.kind }}
               run: |
                   version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
@@ -80,6 +84,19 @@ jobs:
 
                   if grep -qxF "v$version" <<< "$tags"; then
                       echo "::error::Version $version has already been released. Bump the version in Cargo.toml first."
+                      exit 1
+                  fi
+
+                  # Draft releases don't have their tags yet, so they're not included above.
+                  drafts=$(
+                      gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft \
+                          --jq '.[] | select(.isDraft) | .tagName' \
+                          | grep -E "^v${version//./\\.}(-rc\.[0-9]+)?$" \
+                          || true
+                  )
+
+                  if [ -n "$drafts" ]; then
+                      echo "::error::There is an unpublished draft release for version $version (${drafts//$'\n'/, }). Publish or delete it first."
                       exit 1
                   fi
 
@@ -130,7 +147,8 @@ jobs:
                   merge-multiple: true
                   skip-decompress: true
 
-            # Creates also the tag (pointing to the released commit).
+            # Created as a draft. Its tag (pointing to the released commit) is created when the draft
+            # is published.
             - name: Create release
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -142,4 +160,5 @@ jobs:
                   --target "$COMMIT"
                   --title "$TAG"
                   --prerelease=${{ needs.prepare.outputs.pre-release != '' }}
+                  --draft
                   dist/*
