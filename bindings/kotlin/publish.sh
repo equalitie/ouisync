@@ -8,8 +8,9 @@
 # contains the native libraries for all the supported platforms (which would be hard to build
 # locally due to cross-compilation).
 #
-# The deployment is uploaded as "user managed", meaning it needs to be released manually at
-# https://central.sonatype.com/publishing/deployments after it's been validated.
+# Before uploading, the script shows what's going to be published and asks for confirmation (skip
+# with --yes). The deployment is then published automatically once the Central Portal validates it.
+# Publishing can't be undone: a published version can never be changed or removed.
 #
 # Requires: curl, gpg, pass, tar, unzip, zip, base64, md5sum, sha1sum, sha256sum, sha512sum.
 
@@ -45,7 +46,9 @@ usage() {
     echo ""
     echo "Options:"
     echo "  -t, --tag <TAG>  GitHub release to publish the packages from (default: the latest"
-    echo "                   release, which doesn't include pre-releases)"
+    echo "                   release, which doesn't include pre-releases, so use this option to"
+    echo "                   publish a release candidate)"
+    echo "  -y, --yes        Don't ask for confirmation before publishing"
     echo "  -n, --dry-run    Create the signed bundle but don't upload it"
     echo ""
     echo "Available packages: ${all_packages[*]}"
@@ -200,6 +203,23 @@ auth_header() {
     printf 'Authorization: Bearer %s' "$(printf '%s:%s' "$username" "$password" | base64 -w0)"
 }
 
+# Asks the user to confirm publishing the packages. Returns success if they confirm.
+confirm() {
+    local kind="release"
+    [[ "$version" == *-rc.* ]] && kind="release candidate"
+
+    echo "Ready to publish to Maven Central:" >&2
+    echo "  tag:      $tag ($kind)" >&2
+    echo "  version:  $version" >&2
+    echo "  packages: ${packages[*]}" >&2
+
+    [ -t 0 ] || fail "not running interactively, use --yes to publish without confirmation"
+
+    local answer
+    read -r -p "Publish to Maven Central? This can't be undone. [y/N] " answer
+    [[ "$answer" == [yY] || "$answer" == [yY][eE][sS] ]]
+}
+
 upload() {
     local bundle=$1
     local name=$2
@@ -210,21 +230,30 @@ upload() {
     id=$(curl -sSL --fail-with-body \
         -H @<(auth_header) \
         -F "bundle=@$bundle" \
-        "$central_url/upload?name=$name&publishingType=USER_MANAGED")
+        "$central_url/upload?name=$name&publishingType=AUTOMATIC")
 
-    info "Uploaded deployment $id, waiting for validation"
+    info "Uploaded deployment $id, waiting until it's published"
 
-    local response state
+    # Publishing usually takes a few minutes, but can take longer when the Central Portal is busy.
+    local timeout=$((60 * 60))
+    local start=$SECONDS
+    local response state last_state=""
+
     while true; do
         sleep 5
 
         response=$(curl -sSL --fail-with-body -X POST -H @<(auth_header) "$central_url/status?id=$id")
         state=$(sed -n 's/.*"deploymentState": *"\([A-Z_]*\)".*/\1/p' <<< "$response")
 
+        if [ "$state" != "$last_state" ]; then
+            info "Deployment $id: ${state:-unknown}"
+            last_state=$state
+        fi
+
         case "$state" in
-        PENDING | VALIDATING) ;;
-        VALIDATED)
-            info "Deployment $id validated. Release it at https://central.sonatype.com/publishing/deployments"
+        PENDING | VALIDATING | VALIDATED | PUBLISHING) ;;
+        PUBLISHED)
+            info "Published $version. It may take a while until builds can resolve it."
             return
             ;;
         *)
@@ -232,6 +261,11 @@ upload() {
             fail "deployment $id failed (state: ${state:-unknown})"
             ;;
         esac
+
+        if [ $((SECONDS - start)) -ge "$timeout" ]; then
+            fail "deployment $id still not published after $((timeout / 60)) minutes (it may still" \
+                "finish, check https://central.sonatype.com/publishing/deployments)"
+        fi
     done
 }
 
@@ -239,6 +273,7 @@ upload() {
 
 tag=""
 dry_run=false
+yes=false
 packages=()
 
 while [ $# -gt 0 ]; do
@@ -254,6 +289,9 @@ while [ $# -gt 0 ]; do
         ;;
     -n | --dry-run)
         dry_run=true
+        ;;
+    -y | --yes)
+        yes=true
         ;;
     --all)
         packages=("${all_packages[@]}")
@@ -318,6 +356,14 @@ for package in "${packages[@]}"; do
 
     version=$package_version
 done
+
+# Make sure the packages belong to the release (the tag is `v` followed by the version).
+[ "v$version" = "$tag" ] || fail "the version of the packages ($version) doesn't match the release $tag"
+
+# Ask before doing anything else (signing might also ask for passwords).
+if [ "$dry_run" = false ] && [ "$yes" = false ]; then
+    confirm || fail "not publishing"
+fi
 
 # Sign and checksum
 

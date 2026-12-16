@@ -221,22 +221,42 @@ them with `-P<name>=<value>`, e.g.
 | `ouisync.cargo`         | Tool to build the non-host `ouisync-service-jvm` targets with: `cross` (default) or `cargo`. |
 | `ouisync.profile`       | Cargo profile for `ouisync-service-jvm`: `release` (default) or `debug`. |
 | `ouisync.nativeLibsDir` | Build `ouisync-service-jvm` using the prebuilt native libraries from this directory instead of building them. It must have the layout `<target triple>/<library>`, e.g. `x86_64-unknown-linux-gnu/libouisync_service.so`. |
+| `ouisync.preRelease`    | Pre-release suffix of the version: `rc.<N>` (e.g. `rc.1` makes the version `1.2.3-rc.1`). Set by the release workflow when building release candidates. Default: none. |
 | `target-platform`       | Comma separated list of Flutter target platforms (e.g., `android-arm64`) to build `ouisync-service-android` for. Passed by Flutter; can't be combined with `ouisync.targets`. |
 
 By default, `ouisync-service-jvm` contains the native library for the host platform only. The
 published package contains the libraries for all the supported platforms, which are built on CI
 and packaged using `ouisync.nativeLibsDir`.
 
+### Releasing
+
+The version of the packages is the version of the rust library (in the top-level `Cargo.toml`),
+followed by `-rc.<N>` for release candidates (e.g. `1.2.3-rc.1`). Release candidates let other
+projects try the changes before the release, which then has the same version without the suffix.
+
+1. Before the first release candidate of a new version, bump the version in `Cargo.toml` (in a normal
+   commit).
+2. Push the commit to be released and wait until the CI passes.
+3. Run the [Release workflow](../../.github/workflows/release.yml) from the Actions tab on GitHub.
+   Choose the branch, `release-candidate` or `release`, and optionally a specific commit (the head
+   of the branch by default). The workflow checks that the CI passed for that commit, builds the
+   packages from it (the native libraries for all the platforms, the Kotlin and the Python packages)
+   and creates the GitHub release with the packages attached, together with its tag (`v1.2.3-rc.1`
+   or `v1.2.3`). Release candidates are marked as pre-releases.
+4. Publish the packages to Maven Central (see below).
+
 ### Publishing
 
-The packages are built (unsigned) on CI when a version tag is pushed and attached to the GitHub
-release. `publish.sh` downloads them from the release, signs them and uploads them to Maven Central,
-so the published packages are exactly the ones built on CI:
+`publish.sh` downloads the packages from a GitHub release, signs them and publishes them to Maven
+Central, so the published packages are exactly the ones built on CI. Before uploading, it shows what's
+going to be published and asks for confirmation. Publishing can't be undone.
 
 - `./publish.sh --all` to publish all the packages from the latest release.
+- `./publish.sh --tag v1.2.3-rc.1 --all` to publish a release candidate (the latest release doesn't
+  include release candidates, so its tag has to be given).
 - `./publish.sh --tag v1.2.3 session service-jvm` to publish only some packages from a specific
   release.
 - `./publish.sh --dry-run --all` to create the signed bundle without uploading it.
+- `--yes` to publish without asking for confirmation.
 
-The uploaded deployment then needs to be released manually on the
-[Central Portal](https://central.sonatype.com/publishing/deployments).
+After publishing, it may take a while until builds can resolve the new version.

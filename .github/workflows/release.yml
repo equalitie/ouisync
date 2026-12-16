@@ -1,0 +1,145 @@
+name: Release
+
+# Creates a release (or a release candidate) of the commit selected when running this workflow
+# manually: checks that the CI passed for that commit, builds the packages from it and creates the
+# GitHub release together with its tag.
+#
+# The version is the one in the top-level Cargo.toml, followed by `-rc.<N>` for release candidates
+# (N being the next unused number). Bump the version in Cargo.toml (in a normal commit) before the
+# first release candidate of a new version.
+#
+# Publishing the Kotlin packages to Maven Central is a separate step (see bindings/kotlin/publish.sh).
+
+on:
+    workflow_dispatch:
+        inputs:
+            kind:
+                description: What to create
+                type: choice
+                options:
+                    - release-candidate
+                    - release
+                required: true
+            commit:
+                description: Commit to release (default - the head of the selected branch)
+                type: string
+                default: ""
+
+# Don't let two runs pick the same release candidate number (or create the same release).
+concurrency:
+    group: release
+
+jobs:
+    prepare:
+        name: prepare release
+        runs-on: ubuntu-24.04
+        permissions:
+            actions: read
+            contents: read
+        outputs:
+            commit: ${{ steps.commit.outputs.commit }}
+            tag: ${{ steps.version.outputs.tag }}
+            pre-release: ${{ steps.version.outputs.pre-release }}
+
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  ref: ${{ inputs.commit || github.sha }}
+
+            - name: Resolve commit
+              id: commit
+              run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+            - name: Check that the CI passed
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  COMMIT: ${{ steps.commit.outputs.commit }}
+              run: |
+                  count=$(gh api \
+                      "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$COMMIT&status=success" \
+                      --jq '.total_count')
+
+                  if [ "$count" -eq 0 ]; then
+                      echo "::error::No successful CI run for commit $COMMIT. Wait until the CI passes first."
+                      exit 1
+                  fi
+
+            - name: Determine version
+              id: version
+              env:
+                  KIND: ${{ inputs.kind }}
+              run: |
+                  version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+
+                  if [ -z "$version" ]; then
+                      echo "::error::Version not found in Cargo.toml"
+                      exit 1
+                  fi
+
+                  tags=$(git ls-remote --tags --refs origin "v$version" "v$version-rc.*" | sed 's|.*refs/tags/||')
+
+                  if grep -qxF "v$version" <<< "$tags"; then
+                      echo "::error::Version $version has already been released. Bump the version in Cargo.toml first."
+                      exit 1
+                  fi
+
+                  if [ "$KIND" = release ]; then
+                      pre_release=""
+                      tag="v$version"
+                  else
+                      last=$(sed -n "s/^v${version//./\\.}-rc\.\([0-9]*\)$/\1/p" <<< "$tags" | sort -n | tail -1)
+                      pre_release="rc.$(( ${last:-0} + 1 ))"
+                      tag="v$version-$pre_release"
+                  fi
+
+                  echo "Creating $tag"
+                  echo "tag=$tag" >> "$GITHUB_OUTPUT"
+                  echo "pre-release=$pre_release" >> "$GITHUB_OUTPUT"
+
+    packages:
+        name: build packages
+        needs: prepare
+        uses: ./.github/workflows/packages.yml
+        with:
+            ref: ${{ needs.prepare.outputs.commit }}
+            pre-release: ${{ needs.prepare.outputs.pre-release }}
+
+    release:
+        name: create github release
+        runs-on: ubuntu-24.04
+        needs:
+            - prepare
+            - packages
+        permissions:
+            contents: write
+
+        steps:
+            - name: Download python packages
+              uses: actions/download-artifact@v8
+              with:
+                  path: dist
+                  pattern: "*.whl"
+                  merge-multiple: true
+                  skip-decompress: true
+
+            - name: Download kotlin packages
+              uses: actions/download-artifact@v8
+              with:
+                  path: dist
+                  pattern: "*.kotlin.tar.gz"
+                  merge-multiple: true
+                  skip-decompress: true
+
+            # Creates also the tag (pointing to the released commit).
+            - name: Create release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  TAG: ${{ needs.prepare.outputs.tag }}
+                  COMMIT: ${{ needs.prepare.outputs.commit }}
+              run: >
+                  gh release create "$TAG"
+                  --repo "$GITHUB_REPOSITORY"
+                  --target "$COMMIT"
+                  --title "$TAG"
+                  --prerelease=${{ needs.prepare.outputs.pre-release != '' }}
+                  dist/*

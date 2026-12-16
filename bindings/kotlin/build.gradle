@@ -46,17 +46,29 @@ tasks.named('clean') {
     }
 }
 
-// Grab version from the top level Cargo.toml
+// The version is the version of the rust library (from the top level Cargo.toml), followed by the
+// pre-release suffix (e.g. `1.2.3-rc.1`) if the `ouisync.preRelease` property is set.
 def cargoManifest = file("$rootDir/../../Cargo.toml").text
 def cargoVersionPattern = /(?m)^version\s*=\s*"(.*)"/
 def cargoVersion = (cargoManifest =~ cargoVersionPattern)[0][1].trim()
 
-version = "$cargoVersion-$revision"
+def preRelease = providers.gradleProperty('ouisync.preRelease').getOrNull()
+if (preRelease != null && !(preRelease ==~ /rc\.[1-9][0-9]*/)) {
+    throw new GradleException("Invalid ouisync.preRelease '$preRelease' (expected rc.<N>, e.g. rc.1)")
+}
+
+version = preRelease ? "$cargoVersion-$preRelease" : cargoVersion
 group   = "ie.equalit.ouinet"
 
 // Warn about unknown `ouisync.*` properties (e.g., typos), which would otherwise be silently
 // ignored. Keep in sync with the properties used by the subprojects (see also README.md).
-def knownProperties = ['ouisync.targets', 'ouisync.cargo', 'ouisync.profile', 'ouisync.nativeLibsDir']
+def knownProperties = [
+    'ouisync.targets',
+    'ouisync.cargo',
+    'ouisync.profile',
+    'ouisync.nativeLibsDir',
+    'ouisync.preRelease',
+]
 providers.gradlePropertiesPrefixedBy('ouisync.').get().keySet().sort().each { name ->
     if (!(name in knownProperties)) {
         logger.warn("Warning: Unknown property '$name' (known properties: ${knownProperties.join(', ')})")
