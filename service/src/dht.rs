@@ -79,16 +79,21 @@ where
         let file = fs::File::open(&self.path).await?;
         let mut lines = BufReader::new(file).lines();
 
+        let mut line_number = 0;
+
         while let Some(line) = lines.next_line().await? {
+            line_number += 1;
+
             match line.parse() {
                 Ok(contact) => {
                     self.cache.insert(contact);
                 }
                 Err(error) => {
+                    // Don't log the line itself, it contains an IP address (sensitive).
                     tracing::warn!(
-                        "dht_contacts::Store: Failed to parse {} contact {:?} E:{:?}",
+                        "dht_contacts::Store: Failed to parse {} contact on line {}: {:?}",
                         Addr::version_str(),
-                        line,
+                        line_number,
                         error
                     )
                 }
