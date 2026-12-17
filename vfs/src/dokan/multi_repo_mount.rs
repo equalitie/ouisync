@@ -7,6 +7,7 @@ use dokan::{
     MountOptions, OperationInfo, OperationResult, VolumeInfo, init, shutdown, unmount,
 };
 use ouisync_lib::Repository;
+use ouisync_redact::Redacted;
 use std::io;
 use std::{
     collections::{HashMap, hash_map},
@@ -656,7 +657,10 @@ impl Handler {
             if let Some(key) = disk_key(store_path) {
                 disks.entry(key).or_insert_with(|| store_path.to_path_buf());
             } else {
-                tracing::error!("VFS: Failed to determine disk for {store_path:?}");
+                tracing::error!(
+                    "VFS: Failed to determine disk for {:?}",
+                    Redacted::new(store_path)
+                );
             }
         }
 
@@ -667,7 +671,7 @@ impl Handler {
                 Err(error) => {
                     tracing::error!(
                         "VFS: Failed to determine free space on disk where {:?} is on: {:?}",
-                        sample_path,
+                        Redacted::new(sample_path),
                         error
                     );
                     0
@@ -684,7 +688,7 @@ impl Handler {
                         Err(error) => {
                             tracing::error!(
                                 "VFS: Failed to get size of repository {:?}: {error:?}",
-                                repo.store_path()
+                                Redacted::new(repo.store_path())
                             );
                             0
                         }

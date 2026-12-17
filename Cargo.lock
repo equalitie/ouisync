@@ -3270,6 +3270,7 @@ dependencies = [
  "fuser",
  "libc",
  "ouisync",
+ "ouisync-redact",
  "proptest",
  "rand 0.10.3",
  "slab",

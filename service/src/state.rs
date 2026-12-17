@@ -857,7 +857,7 @@ impl State {
                 if let Err(error) = holder.close().await {
                     tracing::warn!(
                         "Failed to close a redundantly opened repo {:?}, {error:?}",
-                        holder.path()
+                        Redacted::new(holder.path())
                     )
                 }
                 return Err(Error::AlreadyExists);
@@ -912,7 +912,8 @@ impl State {
                     // whether the repo already exists.
                     if let Err(error) = holder.close().await {
                         tracing::warn!(
-                            "Failed to close a redundantly opened repo {path:?}, {error:?}"
+                            "Failed to close a redundantly opened repo {:?}, {error:?}",
+                            Redacted::new(&path)
                         )
                     }
                     return Err(Error::AlreadyExists);
@@ -2292,13 +2293,13 @@ impl State {
             let holder = match result {
                 Ok(holder) => holder,
                 Err(error) => {
-                    tracing::error!(?error, path = ?Redacted::new(path), "failed to open repository");
+                    tracing::error!(?error, path = ?Redacted::new(&path), "failed to open repository");
                     continue;
                 }
             };
 
             if self.repos.try_insert(holder).is_err() {
-                tracing::debug!(?path, "repository already exists");
+                tracing::debug!(path = ?Redacted::new(&path), "repository already exists");
                 continue;
             }
         }
