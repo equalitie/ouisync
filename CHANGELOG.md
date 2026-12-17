@@ -12,6 +12,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix multiple bugs in the sync protocol that prevented replicas to reach 100% sync in some cases.
 - Lower the minimum supported Android API level to 21 (was 24)
 - Add support for reading particular snapshots
+- **Security:** Fix the authentication of local TCP clients of the service, which could be bypassed
+  without knowing the auth key by reflecting the service's challenge over a second connection.
+- The service listens on a unix domain socket by default on all unix platforms (falling back to TCP on
+  loopback when the socket path is too long).
+- Binding the network to a specific port no longer silently falls back to a random port when the
+  port is already taken. The listener stays unbound instead and binding is retried until the port is
+  free. Port `0` keeps preferring the last used port and falling back to a random one.
+- Network listeners which stopped working (e.g. when the network interface went down while the app
+  was in the background) are now rebound automatically, on the same port if possible.
+- The service's local listener is rebound when it stops working, clients which don't finish the
+  connection setup in time are disconnected, and temporary errors (e.g. running out of file
+  descriptors) no longer stop accepting connections
+- Retry unresponsive peers less often (except those found by local discovery)
+- Stop connecting to peers once the mechanism that discovered them (e.g. DHT) is disabled
+- Fix several bugs in merging concurrent changes (moving, removing and replacing files and
+  directories), and resolve conflicts between an entry and its removal automatically
+- Fix a deadlock when the queue of incoming requests got full
+- Fix a busy loop on QUIC socket errors, and QUIC failing on recoverable errors (e.g. ICMP errors on
+  Windows)
+- Repair blocks with missing leaf nodes when migrating blind data
+- **Breaking (Kotlin):** `ouisync-session` is now a Kotlin Multiplatform package, published as
+  `ouisync-session` together with `ouisync-session-jvm` and `ouisync-session-android`
+- **Breaking (Kotlin):** The packages use the version of the library without the extra revision
+  (e.g. `0.11.0` instead of `0.11.0-0`)
+- Fix files opened through the Android document provider failing ("socket closed") after the app was
+  resumed
+- **Breaking (Dart):** The client no longer reconnects automatically after the connection to the
+  service is lost. Requests then fail and subscriptions end with `ConnectionLost`. `Session.create`
+  connects right away with a single attempt (its `connectTimeout` parameter was removed), waiting for
+  the service is up to the caller. Closing the session ends its subscriptions
+- Lower the deployment targets of the Swift bindings to iOS 15 and macOS 12
+- Support cancelling `Subscription::async_receive` in the C++ bindings
 
 ## [v0.10.2](https://github.com/equalitie/ouisync/compare/v0.10.1...v0.10.2)
 
@@ -25,11 +57,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** Stop publishing the debug variants of the Kotlin packages (`ouisync-service-debug`,
   `ouisync-android-debug`)
 - Fix linking issues on Android in the C++ bindings
-- Binding the network to a specific port no longer silently falls back to a random port when the
-  port is already taken. The listener stays unbound instead and binding is retried until the port is
-  free. Port `0` keeps preferring the last used port and falling back to a random one.
-- Network listeners which stopped working (e.g. when the network interface went down while the app
-  was in the background) are now rebound automatically, on the same port if possible.
 
 [#197]: https://github.com/equalitie/ouisync/pull/197
 [#198]: https://github.com/equalitie/ouisync/pull/198
