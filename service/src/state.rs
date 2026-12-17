@@ -33,6 +33,7 @@ use ouisync::{
     crypto::{Hashable, Password, PasswordSalt, cipher::SecretKey},
 };
 use ouisync_macros::api;
+use ouisync_redact::Redacted;
 #[cfg(feature = "vfs")]
 use ouisync_vfs::{MultiRepoMount, MultiRepoVFS};
 use state_monitor::{MonitorId, StateMonitor};
@@ -2253,7 +2254,7 @@ impl State {
 
         for store_dir in store_dirs {
             if !fs::try_exists(store_dir).await.unwrap_or(false) {
-                tracing::warn!("store dir doesn't exist: {}", store_dir.display());
+                tracing::debug!("store dir doesn't exist: {}", store_dir.display());
                 continue;
             }
 
@@ -2263,7 +2264,7 @@ impl State {
                 let entry = match entry {
                     Ok(entry) => entry,
                     Err(error) => {
-                        tracing::error!(?error, "failed to read directory entry");
+                        tracing::debug!(?error, "failed to read directory entry");
                         continue;
                     }
                 };
@@ -2291,13 +2292,13 @@ impl State {
             let holder = match result {
                 Ok(holder) => holder,
                 Err(error) => {
-                    tracing::error!(?error, ?path, "failed to open repository");
+                    tracing::error!(?error, path = ?Redacted::new(path), "failed to open repository");
                     continue;
                 }
             };
 
             if self.repos.try_insert(holder).is_err() {
-                tracing::error!(?path, "repository already exists");
+                tracing::debug!(?path, "repository already exists");
                 continue;
             }
         }

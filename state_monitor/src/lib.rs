@@ -237,7 +237,7 @@ impl StateMonitor {
                 });
             }
             Entry::Occupied(mut e) => {
-                tracing::error!(
+                tracing::debug!(
                     "StateMonitor: Monitored value of the same name ({:?}) under monitor {:?} already exists",
                     name,
                     self.shared.path()
