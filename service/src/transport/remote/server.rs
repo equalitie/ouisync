@@ -12,6 +12,7 @@ use futures_util::{
 };
 use ouisync::{AccessSecrets, RepositoryId, ShareToken, crypto::sign::Signature};
 use ouisync_net::tcp::accept_with_retries;
+use ouisync_redact::Redacted;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::{TlsAcceptor, rustls, server::TlsStream};
 use tokio_tungstenite::{WebSocketStream, tungstenite as ws};
@@ -36,7 +37,7 @@ impl RemoteServer {
 
         let tls_acceptor = TlsAcceptor::from(config);
 
-        tracing::info!("remote server listening on {}", local_addr);
+        tracing::info!("remote server listening on {}", Redacted::new(local_addr));
 
         Ok(Self {
             tcp_listener,
@@ -92,7 +93,11 @@ impl AcceptedRemoteConnection {
             .accept(self.socket)
             .await
             .inspect_err(|error| {
-                tracing::warn!(?error, addr = ?self.addr, "failed to upgrade the connection to TLS")
+                tracing::warn!(
+                    ?error,
+                    addr = ?Redacted::new(self.addr),
+                    "failed to upgrade the connection to TLS"
+                )
             })
             .ok()?;
 
@@ -102,11 +107,15 @@ impl AcceptedRemoteConnection {
         let socket = tokio_tungstenite::accept_async(socket)
             .await
             .inspect_err(|error| {
-                tracing::warn!(?error, addr = ?self.addr, "failed to upgrade the connection to websocket")
+                tracing::warn!(
+                    ?error,
+                    addr = ?Redacted::new(self.addr),
+                    "failed to upgrade the connection to websocket"
+                )
             })
             .ok()?;
 
-        tracing::info!(addr = ?self.addr, "accepted remote client");
+        tracing::info!(addr = ?Redacted::new(self.addr), "accepted remote client");
 
         let (writer, reader) = socket.split();
         let reader = RemoteServerReader::new(reader, session_cookie);

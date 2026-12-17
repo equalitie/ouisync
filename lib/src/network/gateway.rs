@@ -16,6 +16,7 @@ use net::{
     SocketOptions, quic, tcp,
     unified::{Acceptor, Connection},
 };
+use ouisync_redact::Redacted;
 use portable_atomic::{AtomicU64, Ordering};
 use scoped_task::ScopedJoinHandle;
 use std::{
@@ -861,7 +862,7 @@ impl QuicStack {
                 Ok((connector, acceptor, side_channel_maker)) => {
                     span.record(
                         "addr",
-                        field::display(PeerAddr::Quic(*acceptor.local_addr())),
+                        field::display(Redacted::new(PeerAddr::Quic(*acceptor.local_addr()))),
                     );
                     tracing::info!(parent: &span, "Stack configured");
 
@@ -870,7 +871,7 @@ impl QuicStack {
                 Err(error) => {
                     tracing::warn!(
                         parent: &span,
-                        bind_addr = %PeerAddr::Quic(bind_addr.socket_addr()),
+                        bind_addr = %Redacted::new(PeerAddr::Quic(bind_addr.socket_addr())),
                         bind_port = ?bind_addr.port,
                         ?error,
                         "Failed to configure stack"
@@ -926,7 +927,7 @@ impl TcpStack {
             Ok((connector, acceptor)) => {
                 span.record(
                     "addr",
-                    field::display(PeerAddr::Tcp(*acceptor.local_addr())),
+                    field::display(Redacted::new(PeerAddr::Tcp(*acceptor.local_addr()))),
                 );
                 tracing::info!(parent: &span, "Stack configured");
 
@@ -935,7 +936,7 @@ impl TcpStack {
             Err(error) => {
                 tracing::warn!(
                     parent: &span,
-                    bind_addr = %PeerAddr::Tcp(bind_addr.socket_addr()),
+                    bind_addr = %Redacted::new(PeerAddr::Tcp(bind_addr.socket_addr())),
                     bind_port = ?bind_addr.port,
                     ?error,
                     "Failed to configure stack",
@@ -1012,7 +1013,11 @@ async fn run_listener(
                         Ok(connection) => {
                             tx.send((connection, addr)).await.ok();
                         }
-                        Err(error) => tracing::error!(?error, %addr, "Failed to accept connection"),
+                        Err(error) => tracing::error!(
+                            ?error,
+                            addr = %Redacted::new(addr),
+                            "Failed to accept connection"
+                        ),
                     }
                 });
             }

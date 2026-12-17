@@ -2977,6 +2977,7 @@ dependencies = [
  "ouisync-macros",
  "ouisync-net",
  "ouisync-rand-test-dir",
+ "ouisync-redact",
  "ouisync-tracing-fmt",
  "parse-size",
  "patchbay",

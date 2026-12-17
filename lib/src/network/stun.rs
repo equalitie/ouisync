@@ -7,6 +7,7 @@ use net::{
     stun::{NatBehavior, StunClient},
     udp::DatagramSocket,
 };
+use ouisync_redact::Redacted;
 use rand::seq::SliceRandom;
 use std::{
     net::{SocketAddr, SocketAddrV4, SocketAddrV6},
@@ -75,7 +76,7 @@ async fn external_addr(client: Arc<StunClient<SideChannel>>) -> Option<SocketAdd
 
         match client.external_addr(server_addr).await {
             Ok(addr) => {
-                tracing::debug!("got external address: {addr}");
+                tracing::debug!("got external address: {}", Redacted::new(addr));
                 Some(addr)
             }
             Err(error) => {

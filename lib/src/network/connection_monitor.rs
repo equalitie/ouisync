@@ -1,5 +1,6 @@
 use super::{PeerSource, PublicRuntimeId, connection::ConnectionId, peer_addr::PeerAddr};
 use crate::crypto::sign::PublicKey;
+use ouisync_redact::Redacted;
 use portable_atomic::{AtomicU64, Ordering};
 use state_monitor::{MonitoredValue, StateMonitor};
 use tracing::{Span, field};
@@ -17,7 +18,7 @@ impl ConnectionMonitor {
     pub fn new(parent: &StateMonitor, addr: &PeerAddr, source: PeerSource) -> Self {
         let span = tracing::info_span!(
             "connection",
-            %addr,
+            addr = %Redacted::new(addr),
             ?source,
             runtime_id = field::Empty,
         );

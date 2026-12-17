@@ -85,6 +85,7 @@ use net::{
     quic,
     unified::{Connection, ConnectionError},
 };
+use ouisync_redact::Redacted;
 use portable_atomic::{AtomicBool, Ordering};
 use scoped_task::ScopedAbortHandle;
 use slab::Slab;
@@ -930,7 +931,7 @@ impl Inner {
                         .request_close_if_active(addr, ConnectionDirection::Incoming)
                     {
                         tracing::debug!(
-                            ?addr,
+                            addr = %Redacted::new(addr),
                             ?permit_id,
                             "dropping accepted duplicate connection"
                         );
@@ -938,7 +939,7 @@ impl Inner {
                     }
 
                     tracing::debug!(
-                        ?addr,
+                        addr = %Redacted::new(addr),
                         ?permit_id,
                         "replacing existing connection with a new one from the same address"
                     );
@@ -956,7 +957,7 @@ impl Inner {
                             }
                             ReserveResult::Occupied(_, _, permit_id) => {
                                 tracing::debug!(
-                                    ?addr,
+                                    addr = %Redacted::new(addr),
                                     ?permit_id,
                                     "dropping accepted duplicate connection"
                                 );

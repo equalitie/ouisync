@@ -32,6 +32,7 @@ pub use error::Error;
 use config_store::{ConfigError, ConfigKey, ConfigStore};
 use connection::Connection;
 use futures_util::{StreamExt, future, stream::FuturesUnordered};
+use ouisync_redact::Redacted;
 use protocol::NetworkDefaults;
 use state::State;
 use std::{
@@ -133,7 +134,7 @@ impl Service {
         let resolved_endpoint = local_server.endpoint().clone();
 
         tracing::debug!(
-            addr = %local_server.endpoint().addr(),
+            addr = %Redacted::new(local_server.endpoint().addr()),
             "local server listening"
         );
 
@@ -200,9 +201,11 @@ impl Service {
                     // service restarted by whatever supervises it. Log it loudly, so the cause is
                     // clear from the log.
                     let conn = result.map_err(|error| {
+                        let addr = self.state.session_get_remote_control_listener_addr();
+
                         tracing::error!(
                             ?error,
-                            addr = ?self.state.session_get_remote_control_listener_addr(),
+                            addr = ?addr.map(Redacted::new),
                             "remote control listener failed, stopping the service"
                         );
 
@@ -390,7 +393,7 @@ async fn rebind_local_server(endpoint: LocalEndpoint, config: &ConfigStore) -> L
                 }
 
                 tracing::info!(
-                    addr = %server.endpoint().addr(),
+                    addr = %Redacted::new(server.endpoint().addr()),
                     attempts,
                     elapsed = ?started.elapsed(),
                     "local server rebound"
