@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 
-# Script for publishing the kotlin packages to Maven Central.
+# Script for publishing the kotlin packages to the GitLab Maven registry and Maven Central.
+#
+# Release candidates (versions with the `-rc.<N>` suffix) are published to GitLab only, releases to
+# GitLab and then to Maven Central.
 #
 # The packages are not built locally. Instead, the unsigned packages built by CI and attached to
 # the GitHub release are downloaded, signed, bundled and uploaded to the Central Portal. This way
@@ -8,9 +11,10 @@
 # contains the native libraries for all the supported platforms (which would be hard to build
 # locally due to cross-compilation).
 #
-# Before uploading, the script shows what's going to be published and asks for confirmation (skip
-# with --yes). The deployment is then published automatically once the Central Portal validates it.
-# Publishing can't be undone: a published version can never be changed or removed.
+# Before uploading, the script shows what's going to be published where and asks for confirmation
+# (skip with --yes). It refuses to publish a version which is already in the GitLab registry. On
+# Maven Central, the deployment is published automatically once the Central Portal validates it.
+# Publishing to Maven Central can't be undone: a published version can never be changed or removed.
 #
 # Requires: curl, gpg, pass, tar, unzip, zip, base64, md5sum, sha1sum, sha256sum, sha512sum.
 
@@ -25,6 +29,10 @@ group_path="ie/equalit/ouinet"
 all_packages=(session session-jvm session-android service-common service-jvm service-android android)
 
 central_url="https://central.sonatype.com/api/v1/publisher"
+# The equalitie/ouisync project on gitlab.com (the numeric id doesn't change when the project is
+# renamed or moved).
+gitlab_url="https://gitlab.com/api/v4/projects/90379353"
+gitlab_token_entry="cenoers/ouisync/lib/maven-gitlab-token"
 signing_key_id="F2DDC823"
 
 # Native libraries that `ouisync-service-jvm` must contain (`<jna resource prefix>/<library>`).
@@ -197,28 +205,81 @@ auth_header() {
     printf 'Authorization: Bearer %s' "$(printf '%s:%s' "$username" "$password" | base64 -w0)"
 }
 
+# Fails if any of the packages is already in the GitLab registry. The project is public, so this
+# doesn't need the token.
+check_not_in_gitlab() {
+    local package artifact_id status
+
+    for package in "${packages[@]}"; do
+        artifact_id="ouisync-$package"
+        status=$(curl -sSL -o /dev/null -w '%{http_code}' \
+            "$gitlab_url/packages/maven/$group_path/$artifact_id/$version/$artifact_id-$version.pom")
+
+        case "$status" in
+        404) ;;
+        200) fail "$artifact_id $version is already in the GitLab registry" ;;
+        *) fail "failed to check whether $artifact_id $version is in the GitLab registry (HTTP $status)" ;;
+        esac
+    done
+}
+
 # Asks the user to confirm publishing the packages. Returns success if they confirm.
 confirm() {
-    local kind="release"
-    [[ "$version" == *-rc.* ]] && kind="release candidate"
+    local kind="release" destinations="GitLab"
 
-    echo "Ready to publish to Maven Central:" >&2
+    if [ "$release_candidate" = true ]; then
+        kind="release candidate"
+    else
+        destinations="GitLab, Maven Central (can't be undone)"
+    fi
+
+    echo "Ready to publish:" >&2
     echo "  tag:      $tag ($kind)" >&2
     echo "  version:  $version" >&2
     echo "  packages: ${packages[*]}" >&2
+    echo "  to:       $destinations" >&2
 
     [ -t 0 ] || fail "not running interactively, use --yes to publish without confirmation"
 
     local answer
-    read -r -p "Publish to Maven Central? This can't be undone. [y/N] " answer
+    read -r -p "Publish? [y/N] " answer
     [[ "$answer" == [yY] || "$answer" == [yY][eE][sS] ]]
 }
 
-upload() {
+gitlab_auth_header() {
+    printf 'Private-Token: %s' "$(pass "$gitlab_token_entry" | head -1)"
+}
+
+# Uploads the signed packages to the GitLab Maven registry, file by file.
+upload_gitlab() {
+    info "Uploading to GitLab"
+
+    # GitLab verifies the checksum files against the files they belong to, so upload those first.
+    local files=() checksums=() file
+    while IFS= read -r -d '' file; do
+        case "$file" in
+        *.md5 | *.sha1 | *.sha256 | *.sha512) checksums+=("$file") ;;
+        *) files+=("$file") ;;
+        esac
+    done < <(find "$bundle_dir" -type f -print0 | sort -z)
+
+    for file in "${files[@]}" "${checksums[@]}"; do
+        curl -sSL --fail-with-body -o /dev/null \
+            -X PUT \
+            -H @<(gitlab_auth_header) \
+            --upload-file "$file" \
+            "$gitlab_url/packages/maven/${file#"$bundle_dir/"}" \
+            || fail "failed to upload ${file#"$bundle_dir/"} to GitLab"
+    done
+
+    info "Published $version to GitLab"
+}
+
+upload_central() {
     local bundle=$1
     local name=$2
 
-    info "Uploading $bundle"
+    info "Uploading $bundle to Maven Central"
 
     local id
     id=$(curl -sSL --fail-with-body \
@@ -247,7 +308,7 @@ upload() {
         case "$state" in
         PENDING | VALIDATING | VALIDATED | PUBLISHING) ;;
         PUBLISHED)
-            info "Published $version. It may take a while until builds can resolve it."
+            info "Published $version to Maven Central. It may take a while until builds can resolve it."
             return
             ;;
         *)
@@ -350,6 +411,12 @@ done
 # Make sure the packages belong to the release (the tag is `v` followed by the version).
 [ "v$version" = "$tag" ] || fail "the version of the packages ($version) doesn't match the release $tag"
 
+# Release candidates are published to GitLab only, releases also to Maven Central.
+release_candidate=false
+[[ "$version" == *-rc.* ]] && release_candidate=true
+
+check_not_in_gitlab
+
 # Ask before doing anything else (signing might also ask for passwords).
 if [ "$dry_run" = false ] && [ "$yes" = false ]; then
     confirm || fail "not publishing"
@@ -381,6 +448,11 @@ bundle="$work_dir/ouisync-kotlin-$version.zip"
 
 if [ "$dry_run" = true ]; then
     info "Dry run, not uploading. The bundle is at $bundle"
-else
-    upload "$bundle" "ouisync-kotlin-$version"
+    exit
+fi
+
+upload_gitlab
+
+if [ "$release_candidate" = false ]; then
+    upload_central "$bundle" "ouisync-kotlin-$version"
 fi

@@ -65,6 +65,19 @@ kotlin {
 Replace `$ouisync_version` with the version of Ouisync you want to use (all the packages always use
 the same version).
 
+### Release candidates
+
+Release candidates (versions like `1.2.3-rc.1`) are published only to the
+[GitLab Maven registry](https://gitlab.com/equalitie/ouisync/-/packages), which also has all the
+releases. To use them, add the registry to the repositories of your project:
+
+```groovy
+repositories {
+    mavenCentral()
+    maven { url "https://gitlab.com/api/v4/projects/90379353/packages/maven" }
+}
+```
+
 ## Getting started
 
 🗈 Note that almost all functions in these bindings are `suspend` and so need to be invoked in appropriate
@@ -249,10 +262,13 @@ projects try the changes before the release, which then has the same version wit
 
 ### Publishing
 
-`publish.sh` downloads the packages from a GitHub release, signs them and publishes them to Maven
-Central, so the published packages are exactly the ones built on CI. The release has to be published
-on GitHub (not a draft). Before uploading, the script shows what's going to be published and asks for
-confirmation. Publishing can't be undone.
+`publish.sh` downloads the packages from a GitHub release, signs them and publishes them, so the
+published packages are exactly the ones built on CI. The release has to be published on GitHub (not a
+draft). Release candidates are published to the
+[GitLab Maven registry](https://gitlab.com/equalitie/ouisync/-/packages) only, releases to GitLab and
+then to Maven Central. Before uploading, the script shows what's going to be published where and asks
+for confirmation. It refuses to publish a version which is already in the GitLab registry. Publishing
+to Maven Central can't be undone.
 
 - `./publish.sh --tag v1.2.3 --all` to publish all the packages from a release (or
   `--tag v1.2.3-rc.1` for a release candidate).
@@ -260,4 +276,4 @@ confirmation. Publishing can't be undone.
 - `./publish.sh --tag v1.2.3 --dry-run --all` to create the signed bundle without uploading it.
 - `--yes` to publish without asking for confirmation.
 
-After publishing, it may take a while until builds can resolve the new version.
+After publishing to Maven Central, it may take a while until builds can resolve the new version.
