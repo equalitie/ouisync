@@ -10,7 +10,14 @@ name: Release
 # (N being the next unused number). Bump the version in Cargo.toml (in a normal commit) before the
 # first release candidate of a new version.
 #
-# Publishing the Kotlin packages to Maven Central is a separate step (see bindings/kotlin/publish.sh).
+# Publishing the Kotlin packages (to the GitLab Maven registry and Maven Central) is a separate step
+# (see bindings/kotlin/publish.sh).
+
+# The version isn't known yet when the run starts (it's determined by the `prepare` job), so it's
+# shown in the run summary and in the name of the last job instead.
+run-name: >-
+    ${{ inputs.kind == 'release' && 'Release' || 'Release candidate' }}
+    from ${{ inputs.commit || github.ref_name }}
 
 on:
     workflow_dispatch:
@@ -76,6 +83,7 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
                   KIND: ${{ inputs.kind }}
+                  COMMIT: ${{ steps.commit.outputs.commit }}
               run: |
                   version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
 
@@ -116,6 +124,9 @@ jobs:
                   echo "Creating $tag"
                   echo "tag=$tag" >> "$GITHUB_OUTPUT"
                   echo "pre-release=$pre_release" >> "$GITHUB_OUTPUT"
+
+                  commit_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$COMMIT"
+                  echo "### Creating $tag from commit [\`${COMMIT:0:7}\`]($commit_url)" >> "$GITHUB_STEP_SUMMARY"
 
     # Native libraries for the desktop platforms, built once and shared by the kotlin
     # (ouisync-service-jvm) and python (ouisync.service) packages.
@@ -465,7 +476,7 @@ jobs:
                   archive: false
 
     release:
-        name: create github release
+        name: create github release ${{ needs.prepare.outputs.tag }}
         runs-on: ubuntu-24.04
         needs:
             - prepare
