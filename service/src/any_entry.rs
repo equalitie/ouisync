@@ -2,6 +2,7 @@ use crate::{error::Error, repository::RepositorySet};
 use async_recursion::async_recursion;
 use camino::{Utf8Path, Utf8PathBuf};
 use ouisync::{EntryRef, EntryType, JointDirectory, JointEntryRef, Repository};
+use ouisync_redact::Redacted;
 use std::{
     borrow::Cow,
     ffi::OsString,
@@ -381,14 +382,20 @@ pub(crate) fn find_repo_by_name(
     let handle = match repos.find_by_subpath(name) {
         Ok(handle) => handle,
         Err(error) => {
-            tracing::error!("Cannot open repository {name:?}: {error:?}");
+            tracing::error!(
+                "Cannot open repository {:?}: {error:?}",
+                Redacted::new(name)
+            );
             return Err(error.into());
         }
     };
     match repos.get_repository(handle) {
         Some(repo) => Ok(repo),
         None => {
-            tracing::error!("Failed to convert repo handle for: {name:?}");
+            tracing::error!(
+                "Failed to convert repo handle for {:?}",
+                Redacted::new(name)
+            );
             Err(Error::InvalidArgument)
         }
     }

@@ -325,7 +325,10 @@ impl Handler {
             Ok((Some(vfs), file_name)) => (vfs, file_name),
             Ok((None, _file_name)) => return,
             Err(error) => {
-                tracing::error!("Failed to close file {:?}: {error:?}", file_name,);
+                tracing::error!(
+                    "Failed to close file {:?}: {error:?}",
+                    Redacted::new(&file_name)
+                );
                 return;
             }
         };
@@ -348,7 +351,10 @@ impl Handler {
             Ok((Some(vfs), file_name)) => (vfs, file_name),
             Ok((None, _file_name)) => return,
             Err(error) => {
-                tracing::error!("Failed to close file {:?}: {error:?}", file_name,);
+                tracing::error!(
+                    "Failed to close file {:?}: {error:?}",
+                    Redacted::new(&file_name)
+                );
                 return;
             }
         };

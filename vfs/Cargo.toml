@@ -16,6 +16,7 @@ harness = false
 [dependencies]
 camino = "1.0.9"
 ouisync-lib = { package = "ouisync", path = "../lib" }
+ouisync-redact = { path = "../redact" }
 slab = "0.4.6"
 tokio = { workspace = true }
 tracing = { workspace = true }
@@ -31,7 +32,6 @@ xpc-connection = "0.2.3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 deadlock = { path = "../deadlock" }
-ouisync-redact = { path = "../redact" }
 widestring = "1.0.2"
 winapi = { workspace = true, features = ["ntstatus", "winnt"]  }
 fs4 = { version = "1", features = ["sync"] }

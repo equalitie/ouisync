@@ -13,6 +13,7 @@ use dokan_sys::win32::{
     FILE_OVERWRITE, FILE_OVERWRITE_IF, FILE_SUPERSEDE,
 };
 use ouisync_lib::{File, JointDirectory, JointEntryRef, Repository, path};
+use ouisync_redact::Redacted;
 use std::{
     collections::{HashMap, hash_map},
     fmt,
@@ -978,7 +979,7 @@ impl VirtualFilesystem {
             Err(error) => {
                 tracing::error!(
                     "VFS: Failed to determine free space on disk where {:?} is on: {:?}",
-                    self.repo.store_path(),
+                    Redacted::new(self.repo.store_path()),
                     error
                 );
                 0

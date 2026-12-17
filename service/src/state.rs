@@ -847,7 +847,7 @@ impl State {
         let value = self.session_get_default_repository_expiration().await?;
         repository::set_repository_expiration(holder.repository(), value).await?;
 
-        tracing::info!(name = holder.short_name(), "repository created");
+        tracing::info!(name = ?Redacted::new(holder.short_name()), "repository created");
 
         let handle = match self.repos.try_insert(holder) {
             Ok(handle) => handle,
@@ -937,7 +937,7 @@ impl State {
         {
             tracing::error!(
                 ?error,
-                name = holder.short_name(),
+                name = ?Redacted::new(holder.short_name()),
                 "failed to unmount repository"
             );
         }
@@ -954,7 +954,7 @@ impl State {
 
         self.store.remove_empty_ancestor_dirs(holder.path()).await?;
 
-        tracing::info!(name = holder.short_name(), "repository deleted");
+        tracing::info!(name = ?Redacted::new(holder.short_name()), "repository deleted");
 
         Ok(())
     }
@@ -970,7 +970,7 @@ impl State {
         {
             tracing::error!(
                 ?error,
-                name = holder.short_name(),
+                name = ?Redacted::new(holder.short_name()),
                 "failed to unmount repository"
             );
         }
@@ -2318,7 +2318,7 @@ impl State {
                     if let Err(error) = mounter.remove(holder.short_name()) {
                         tracing::warn!(
                             ?error,
-                            repo = holder.short_name(),
+                            repo = ?Redacted::new(holder.short_name()),
                             "failed to unmount repository",
                         );
                     }
@@ -2329,7 +2329,7 @@ impl State {
                 if let Err(error) = holder.close().await {
                     tracing::warn!(
                         ?error,
-                        repo = holder.short_name(),
+                        repo = ?Redacted::new(holder.short_name()),
                         "failed to close repository"
                     );
                 }

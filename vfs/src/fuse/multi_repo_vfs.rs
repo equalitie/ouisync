@@ -1,6 +1,7 @@
 use super::MountGuard;
 use crate::{MountError, MultiRepoMount};
 use ouisync_lib::Repository;
+use ouisync_redact::Redacted;
 use std::{
     collections::HashMap,
     fs,
@@ -75,7 +76,11 @@ impl Drop for Mount {
         self.guard.take();
 
         if let Err(error) = fs::remove_dir(&self.point) {
-            tracing::error!(?error, path = ?self.point, "Failed to remove mount point");
+            tracing::error!(
+                ?error,
+                path = ?Redacted::new(&self.point),
+                "Failed to remove mount point"
+            );
         }
     }
 }
@@ -106,7 +111,8 @@ fn prepare_mountpoint(repo_name: &str, mount_root: &Path) -> Result<PathBuf, io:
                 // Ouisync, so in practice this shouldn't be a problem.
 
                 tracing::warn!(
-                    "Mount point {mount_point:?} is not connected, attempting to unmount it"
+                    "Mount point {:?} is not connected, attempting to unmount it",
+                    Redacted::new(&mount_point)
                 );
 
                 std::process::Command::new("fusermount")
@@ -122,7 +128,6 @@ fn prepare_mountpoint(repo_name: &str, mount_root: &Path) -> Result<PathBuf, io:
     };
 
     let dir_is_empty = read_dir.next().is_none();
-
     if !dir_is_empty {
         return Err(io::Error::new(
             io::ErrorKind::DirectoryNotEmpty,
