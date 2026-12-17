@@ -6,7 +6,6 @@ use deadlock::AsyncMutex;
 use futures_util::StreamExt;
 use if_watch::{IfEvent, tokio::IfWatcher};
 use net::udp::{DatagramSocket, MULTICAST_ADDR, MULTICAST_PORT, UdpSocket};
-use ouisync_redact::Redacted;
 use scoped_task::ScopedJoinHandle;
 use serde::{Deserialize, Serialize};
 use state_monitor::StateMonitor;
@@ -125,9 +124,7 @@ impl LocalDiscoveryInner {
 
         match self.per_interface_discovery.entry(interface) {
             Entry::Vacant(entry) => {
-                let _enter =
-                    tracing::info_span!("local_discovery", interface = %Redacted::new(interface))
-                        .entered();
+                let _enter = tracing::info_span!("local_discovery", %interface).entered();
                 let discovery = PerInterfaceLocalDiscovery::new(
                     self.peer_tx.clone(),
                     self.listener_ports.clone(),

@@ -862,7 +862,7 @@ impl QuicStack {
                 Ok((connector, acceptor, side_channel_maker)) => {
                     span.record(
                         "addr",
-                        field::display(Redacted::new(PeerAddr::Quic(*acceptor.local_addr()))),
+                        field::display(PeerAddr::Quic(*acceptor.local_addr())),
                     );
                     tracing::info!(parent: &span, "Stack configured");
 
@@ -871,7 +871,7 @@ impl QuicStack {
                 Err(error) => {
                     tracing::warn!(
                         parent: &span,
-                        bind_addr = %Redacted::new(PeerAddr::Quic(bind_addr.socket_addr())),
+                        bind_addr = %PeerAddr::Quic(bind_addr.socket_addr()),
                         bind_port = ?bind_addr.port,
                         ?error,
                         "Failed to configure stack"
@@ -927,7 +927,7 @@ impl TcpStack {
             Ok((connector, acceptor)) => {
                 span.record(
                     "addr",
-                    field::display(Redacted::new(PeerAddr::Tcp(*acceptor.local_addr()))),
+                    field::display(PeerAddr::Tcp(*acceptor.local_addr())),
                 );
                 tracing::info!(parent: &span, "Stack configured");
 
@@ -936,7 +936,7 @@ impl TcpStack {
             Err(error) => {
                 tracing::warn!(
                     parent: &span,
-                    bind_addr = %Redacted::new(PeerAddr::Tcp(bind_addr.socket_addr())),
+                    bind_addr = %PeerAddr::Tcp(bind_addr.socket_addr()),
                     bind_port = ?bind_addr.port,
                     ?error,
                     "Failed to configure stack",

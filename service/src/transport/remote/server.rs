@@ -37,7 +37,7 @@ impl RemoteServer {
 
         let tls_acceptor = TlsAcceptor::from(config);
 
-        tracing::info!("remote server listening on {}", Redacted::new(local_addr));
+        tracing::info!("remote server listening on {}", local_addr);
 
         Ok(Self {
             tcp_listener,

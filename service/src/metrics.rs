@@ -129,7 +129,7 @@ async fn start(
 
     let listener_addr = match tcp_listener.local_addr() {
         Ok(addr) => {
-            tracing::info!("listening on {}", Redacted::new(addr));
+            tracing::info!("listening on {addr}");
             addr
         }
         Err(error) => {
