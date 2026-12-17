@@ -4,14 +4,14 @@ on:
   push:
   pull_request:
   # Allows running the workflow manually from the Actions tab. The packages are built by the release
-  # workflow (see release.yml and packages.yml).
+  # workflow (see release.yml).
   workflow_dispatch:
 
 env:
     PROPTEST_CASES: 32
     RUST_BACKTRACE: 1
     # Version (git revision) of cross to use. When updating it, update also the pinned images in
-    # Cross.toml and the same variable in packages.yml.
+    # Cross.toml and the same variable in release.yml.
     CROSS_REV: 74e99b2223de06166f8cdcc1af7f1308ec52baf4
 
 jobs:
