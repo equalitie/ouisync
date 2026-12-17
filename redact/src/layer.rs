@@ -1,90 +1,53 @@
 use crate::with_redaction;
 use std::any::TypeId;
 use tracing::{
-    Dispatch, Event, Level, Metadata, Subscriber,
+    Dispatch, Event, Metadata, Subscriber,
     level_filters::LevelFilter,
     span::{Attributes, Id, Record},
     subscriber::Interest,
 };
-use tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
+use tracing_subscriber::{Layer, layer::Context};
 
-/// [`Layer`] wrapper that turns redaction of [`Redacted`](crate::Redacted) values on or off,
-/// according to the level of the event or span being processed by the inner layer.
-///
-/// Records at levels enabled by [`max_redacted_level`](Self::with_max_redacted_level) (by default
-/// [`LevelFilter::INFO`], i.e. `ERROR`, `WARN` and `INFO`) are redacted, the more verbose ones
-/// (by default `DEBUG` and `TRACE`) are not.
+/// [`Layer`] wrapper that turns redaction of [`Redacted`](crate::Redacted) values on or off for
+/// everything the inner layer outputs.
 ///
 /// Wrap the layer that formats the log output (e.g. `tracing_subscriber::fmt::layer()`) in it:
 ///
 /// ```
 /// use ouisync_redact::RedactLayer;
-/// use tracing::level_filters::LevelFilter;
 /// use tracing_subscriber::{fmt, layer::SubscriberExt};
 ///
-/// // Redact `ERROR`, `WARN` and `INFO` (the default):
-/// let subscriber = tracing_subscriber::registry().with(RedactLayer::new(fmt::layer()));
+/// // Redact (e.g. in production):
+/// let subscriber = tracing_subscriber::registry().with(RedactLayer::new(fmt::layer(), true));
 ///
-/// // Redact only `ERROR` and `WARN`:
-/// let subscriber = tracing_subscriber::registry()
-///     .with(RedactLayer::new(fmt::layer()).with_max_redacted_level(LevelFilter::WARN));
+/// // Don't redact (e.g. in tests):
+/// let subscriber = tracing_subscriber::registry().with(RedactLayer::new(fmt::layer(), false));
 /// ```
-///
-/// Note that span fields are formatted (and cached) when the span is created or recorded, so they
-/// are redacted according to the level of the span, not of the events inside it.
 pub struct RedactLayer<L> {
     inner: L,
-    max_redacted_level: LevelFilter,
+    redact: bool,
 }
 
 impl<L> RedactLayer<L> {
-    /// Default value of [`max_redacted_level`](Self::with_max_redacted_level).
-    pub const DEFAULT_MAX_REDACTED_LEVEL: LevelFilter = LevelFilter::INFO;
-
-    pub fn new(inner: L) -> Self {
-        Self {
-            inner,
-            max_redacted_level: Self::DEFAULT_MAX_REDACTED_LEVEL,
-        }
-    }
-
-    /// Sets the most verbose level that is still redacted. Records at this level and the more
-    /// severe ones are redacted, the more verbose ones are not. [`LevelFilter::OFF`] disables
-    /// redaction completely, [`LevelFilter::TRACE`] redacts every level.
-    pub fn with_max_redacted_level(self, level: LevelFilter) -> Self {
-        Self {
-            max_redacted_level: level,
-            ..self
-        }
+    /// Creates the layer. If `redact` is `true`, [`Redacted`](crate::Redacted) values in the
+    /// output of `inner` are redacted, otherwise they are output as is.
+    pub fn new(inner: L, redact: bool) -> Self {
+        Self { inner, redact }
     }
 
     pub fn into_inner(self) -> L {
         self.inner
     }
 
-    fn redact(&self, level: &Level) -> bool {
-        self.max_redacted_level >= *level
-    }
-
-    fn with_level<R>(&self, level: &Level, f: impl FnOnce() -> R) -> R {
-        with_redaction(self.redact(level), f)
-    }
-
-    fn with_span_level<S, R>(&self, id: &Id, ctx: &Context<'_, S>, f: impl FnOnce() -> R) -> R
-    where
-        S: Subscriber + for<'a> LookupSpan<'a>,
-    {
-        match ctx.span(id) {
-            Some(span) => self.with_level(span.metadata().level(), f),
-            None => f(),
-        }
+    fn scope<R>(&self, f: impl FnOnce() -> R) -> R {
+        with_redaction(self.redact, f)
     }
 }
 
 impl<L, S> Layer<S> for RedactLayer<L>
 where
     L: Layer<S>,
-    S: Subscriber + for<'a> LookupSpan<'a>,
+    S: Subscriber,
 {
     fn on_register_dispatch(&self, subscriber: &Dispatch) {
         self.inner.on_register_dispatch(subscriber)
@@ -111,46 +74,35 @@ where
     }
 
     fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
-        self.with_level(attrs.metadata().level(), || {
-            self.inner.on_new_span(attrs, id, ctx)
-        })
+        self.scope(|| self.inner.on_new_span(attrs, id, ctx))
     }
 
     fn on_record(&self, span: &Id, values: &Record<'_>, ctx: Context<'_, S>) {
-        self.with_span_level(span, &ctx, || {
-            self.inner.on_record(span, values, ctx.clone())
-        })
+        self.scope(|| self.inner.on_record(span, values, ctx))
     }
 
     fn on_follows_from(&self, span: &Id, follows: &Id, ctx: Context<'_, S>) {
-        self.inner.on_follows_from(span, follows, ctx)
+        self.scope(|| self.inner.on_follows_from(span, follows, ctx))
     }
 
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
-        self.with_level(event.metadata().level(), || self.inner.on_event(event, ctx))
+        self.scope(|| self.inner.on_event(event, ctx))
     }
 
     fn on_enter(&self, id: &Id, ctx: Context<'_, S>) {
-        self.with_span_level(id, &ctx, || self.inner.on_enter(id, ctx.clone()))
+        self.scope(|| self.inner.on_enter(id, ctx))
     }
 
     fn on_exit(&self, id: &Id, ctx: Context<'_, S>) {
-        self.with_span_level(id, &ctx, || self.inner.on_exit(id, ctx.clone()))
+        self.scope(|| self.inner.on_exit(id, ctx))
     }
 
     fn on_close(&self, id: Id, ctx: Context<'_, S>) {
-        let redact = ctx
-            .span(&id)
-            .map(|span| self.redact(span.metadata().level()));
-
-        match redact {
-            Some(redact) => with_redaction(redact, || self.inner.on_close(id, ctx)),
-            None => self.inner.on_close(id, ctx),
-        }
+        self.scope(|| self.inner.on_close(id, ctx))
     }
 
     fn on_id_change(&self, old: &Id, new: &Id, ctx: Context<'_, S>) {
-        self.inner.on_id_change(old, new, ctx)
+        self.scope(|| self.inner.on_id_change(old, new, ctx))
     }
 
     unsafe fn downcast_raw(&self, id: TypeId) -> Option<*const ()> {
@@ -193,7 +145,7 @@ mod tests {
         }
     }
 
-    fn with_subscriber(max_redacted_level: Option<LevelFilter>, f: impl FnOnce(&Buffer)) {
+    fn with_subscriber(redact: bool, f: impl FnOnce(&Buffer)) {
         let buffer = Buffer::default();
         let writer = buffer.clone();
 
@@ -201,11 +153,8 @@ mod tests {
             fmt::layer()
                 .with_ansi(false)
                 .with_writer(move || writer.clone()),
+            redact,
         );
-        let layer = match max_redacted_level {
-            Some(level) => layer.with_max_redacted_level(level),
-            None => layer,
-        };
 
         let subscriber = tracing_subscriber::registry()
             .with(LevelFilter::TRACE)
@@ -216,104 +165,69 @@ mod tests {
 
     const SECRET: &str = "192.168.1.1";
 
-    fn log_at(level: Level, value: &Redacted<&str>) {
-        if level == Level::ERROR {
-            tracing::error!(%value);
-        } else if level == Level::WARN {
-            tracing::warn!(%value);
-        } else if level == Level::INFO {
-            tracing::info!(%value);
-        } else if level == Level::DEBUG {
-            tracing::debug!(%value);
-        } else {
-            tracing::trace!(%value);
-        }
+    // Logs `value` in events and spans at all levels: 3 times via `Display` and 2 times via
+    // `Debug` in events and 2 times via `Display` in spans (once as a span field, once recorded
+    // later).
+    fn log_all(value: &Redacted<&str>) {
+        tracing::error!(%value);
+        tracing::warn!(?value);
+        tracing::info!("value: {value}");
+        tracing::debug!(%value);
+        tracing::trace!(?value);
+
+        let span = tracing::info_span!("span", %value);
+        span.in_scope(|| tracing::info!("inside span"));
+
+        let span = tracing::debug_span!("recorded_span", value = tracing::field::Empty);
+        span.record("value", tracing::field::display(value));
+        span.in_scope(|| tracing::debug!("inside recorded span"));
     }
 
     #[test]
-    fn events() {
-        with_subscriber(None, |buffer| {
+    fn redact_on() {
+        with_subscriber(true, |buffer| {
             let value = redact(SECRET);
-
-            tracing::error!(%value);
-            tracing::warn!(?value);
-            tracing::info!("value: {value}");
+            log_all(&value);
 
             let output = buffer.take();
             assert!(!output.contains(SECRET), "{output}");
-            assert_eq!(output.matches(&format!("{value}")).count(), 2, "{output}");
-            assert_eq!(output.matches(&format!("{value:?}")).count(), 1, "{output}");
-
-            tracing::debug!(%value);
-            tracing::trace!(?value);
-
-            let output = buffer.take();
-            assert!(output.contains(&format!("value={SECRET}")), "{output}");
-            assert!(output.contains(&format!("value={SECRET:?}")), "{output}");
+            assert_eq!(output.matches(&format!("{value}")).count(), 5, "{output}");
+            assert_eq!(output.matches(&format!("{value:?}")).count(), 2, "{output}");
         });
     }
 
     #[test]
-    fn spans() {
-        with_subscriber(None, |buffer| {
+    fn redact_off() {
+        with_subscriber(false, |buffer| {
             let value = redact(SECRET);
-
-            let span = tracing::info_span!("info_span", %value);
-            span.in_scope(|| tracing::debug!("inside info span"));
+            log_all(&value);
 
             let output = buffer.take();
-            assert!(!output.contains(SECRET), "{output}");
-            assert!(output.contains(&value.to_string()), "{output}");
-
-            let span = tracing::debug_span!("debug_span", value = tracing::field::Empty);
-            span.record("value", tracing::field::display(&value));
-            span.in_scope(|| tracing::debug!("inside debug span"));
-
-            let output = buffer.take();
-            assert!(output.contains(SECRET), "{output}");
+            assert!(!output.contains(&format!("{value}")), "{output}");
+            assert!(!output.contains(&format!("{value:?}")), "{output}");
+            assert_eq!(
+                output.matches(&format!("value={SECRET}")).count(),
+                4,
+                "{output}"
+            );
+            assert_eq!(
+                output.matches(&format!("value: {SECRET}")).count(),
+                1,
+                "{output}"
+            );
+            assert_eq!(
+                output.matches(&format!("value={SECRET:?}")).count(),
+                2,
+                "{output}"
+            );
         });
     }
 
     #[test]
-    fn custom_max_redacted_level() {
-        // (max redacted level, levels expected to be redacted)
-        let cases = [
-            (LevelFilter::OFF, &[][..]),
-            (LevelFilter::ERROR, &[Level::ERROR][..]),
-            (LevelFilter::WARN, &[Level::ERROR, Level::WARN][..]),
-            (
-                LevelFilter::TRACE,
-                &[
-                    Level::ERROR,
-                    Level::WARN,
-                    Level::INFO,
-                    Level::DEBUG,
-                    Level::TRACE,
-                ][..],
-            ),
-        ];
-
-        for (max_redacted_level, redacted) in cases {
-            with_subscriber(Some(max_redacted_level), |buffer| {
-                let value = redact(SECRET);
-
-                for level in [
-                    Level::ERROR,
-                    Level::WARN,
-                    Level::INFO,
-                    Level::DEBUG,
-                    Level::TRACE,
-                ] {
-                    log_at(level, &value);
-
-                    let output = buffer.take();
-                    assert_eq!(
-                        !output.contains(SECRET),
-                        redacted.contains(&level),
-                        "max_redacted_level: {max_redacted_level}, level: {level}, output: {output}"
-                    );
-                }
-            });
-        }
+    fn outside_of_layer_redacted() {
+        with_subscriber(false, |_| {
+            // Formatting outside of the subscriber is not affected by the layer.
+            assert_ne!(redact(SECRET).to_string(), SECRET);
+        });
     }
 }

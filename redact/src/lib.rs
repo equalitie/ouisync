@@ -19,9 +19,8 @@
 //! Whether values are redacted is controlled by a thread-local flag, which is on by default:
 //!
 //! - Wrap the formatting layer of a `tracing` subscriber in `RedactLayer` (requires the `layer`
-//!   feature). It turns redaction on or off according to the level of the event (or span) being
-//!   processed. By default, records at levels `ERROR`, `WARN` and `INFO` are redacted and records
-//!   at levels `DEBUG` and `TRACE` are not (configurable).
+//!   feature). It turns redaction on or off (as configured at its construction) for everything
+//!   the wrapped layer outputs.
 //! - Or set the mode manually for a custom sink using [`with_redaction`].
 //!
 //! Outside of those (e.g. the value is formatted with `to_string()`, `println!`, or by a

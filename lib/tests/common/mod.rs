@@ -25,6 +25,7 @@ use ouisync::{
         sign::{Keypair, PublicKey},
     },
 };
+use ouisync_redact::RedactLayer;
 use ouisync_tracing_fmt::Formatter;
 use rand::{Rng, RngExt};
 use state_monitor::StateMonitor;
@@ -682,15 +683,19 @@ pub(crate) fn init_log_with_writer<W>(writer: W)
 where
     W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
 {
-    let log_layer = tracing_subscriber::fmt::layer()
-        .event_format(Formatter::default().with_timer(SystemTime))
-        .with_writer(writer)
-        .with_filter(
-            tracing_subscriber::EnvFilter::builder()
-                // Only show the logs if explicitly enabled with the `RUST_LOG` env variable.
-                .with_default_directive(LevelFilter::OFF.into())
-                .from_env_lossy(),
-        );
+    // Don't redact sensitive values in tests.
+    let log_layer = RedactLayer::new(
+        tracing_subscriber::fmt::layer()
+            .event_format(Formatter::default().with_timer(SystemTime))
+            .with_writer(writer),
+        false,
+    )
+    .with_filter(
+        tracing_subscriber::EnvFilter::builder()
+            // Only show the logs if explicitly enabled with the `RUST_LOG` env variable.
+            .with_default_directive(LevelFilter::OFF.into())
+            .from_env_lossy(),
+    );
 
     // Span timings for wait-time analysis. Enabled with `SPAN_TRACE=path/to/spans.jsonl`.
     let span_layer = std::env::var_os("SPAN_TRACE").map(|path| {

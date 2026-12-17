@@ -29,7 +29,11 @@ use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitEx
 pub fn init(format: LogFormat, color: LogColor) -> bool {
     let result = tracing_subscriber::registry()
         .with(create_log_filter())
-        .with(RedactLayer::new(output::layer(format, color)))
+        // Redact sensitive values in release builds only.
+        .with(RedactLayer::new(
+            output::layer(format, color),
+            !cfg!(debug_assertions),
+        ))
         .try_init();
 
     // `Err` here means the logger is already initialized. Use it to ensure the panic hook is set up only once.
