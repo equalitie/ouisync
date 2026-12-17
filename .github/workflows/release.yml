@@ -56,13 +56,29 @@ jobs:
             pre-release: ${{ steps.version.outputs.pre-release }}
 
         steps:
+            # The whole history, so the commit to release can be given also as a short SHA (which
+            # actions/checkout doesn't accept).
             - uses: actions/checkout@v7
               with:
-                  ref: ${{ inputs.commit || github.sha }}
+                  fetch-depth: 0
 
             - name: Resolve commit
               id: commit
-              run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+              env:
+                  COMMIT: ${{ inputs.commit }}
+              run: |
+                  if [ -n "$COMMIT" ]; then
+                      if ! commit=$(git rev-parse --verify --quiet "$COMMIT^{commit}"); then
+                          echo "::error::Commit '$COMMIT' not found (or the short SHA is ambiguous)"
+                          exit 1
+                      fi
+
+                      git checkout --quiet "$commit"
+                  else
+                      commit=$(git rev-parse HEAD)
+                  fi
+
+                  echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
             - name: Check that the CI passed
               env:
