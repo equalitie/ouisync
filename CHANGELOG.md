@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased](https://github.com/equalitie/ouisync/compare/v0.10.2...master)
+## [Unreleased](https://github.com/equalitie/ouisync/compare/v0.10.2...v0.11.0-rc.1) - 2026-12-17
 
 - Implemented performance optimizations resulting in 2x - 3x speedup of syncing (depending on
   scenario).
@@ -45,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Lower the deployment targets of the Swift bindings to iOS 15 and macOS 12
 - Support cancelling `Subscription::async_receive` in the C++ bindings
 
-## [v0.10.2](https://github.com/equalitie/ouisync/compare/v0.10.1...v0.10.2)
+## [v0.10.2](https://github.com/equalitie/ouisync/compare/v0.10.1...v0.10.2) - 2026-11-04
 
 - Add support for MIPS architecture (PRs [#197], [#198], [#199], [#200])
 - Fix bug where in rare cases a data corruption could happen when writing to a Ouisync file
