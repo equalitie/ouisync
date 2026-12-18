@@ -312,7 +312,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "benchtool"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1022,7 +1022,7 @@ checksum = "d7a1e2f27636f116493b8b860f5546edb47c8d8f8ea73e1d2a20be88e28d1fea"
 
 [[package]]
 name = "deadlock"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "portable-atomic",
  "tokio",
@@ -2598,7 +2598,7 @@ dependencies = [
 
 [[package]]
 name = "metrics_ext"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "metrics 0.24.6",
  "metrics-util 0.20.1",
@@ -2939,7 +2939,7 @@ dependencies = [
 
 [[package]]
 name = "ouisync"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "argon2",
  "assert_matches",
@@ -3014,7 +3014,7 @@ dependencies = [
 
 [[package]]
 name = "ouisync-api-parser"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "assert_matches",
@@ -3025,7 +3025,7 @@ dependencies = [
 
 [[package]]
 name = "ouisync-bindgen"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3037,7 +3037,7 @@ dependencies = [
 
 [[package]]
 name = "ouisync-cli"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "backoff",
@@ -3062,11 +3062,11 @@ dependencies = [
 
 [[package]]
 name = "ouisync-macros"
-version = "0.10.2"
+version = "0.11.0"
 
 [[package]]
 name = "ouisync-net"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "assert_matches",
@@ -3103,7 +3103,7 @@ dependencies = [
 
 [[package]]
 name = "ouisync-protocol-analyzer"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3113,14 +3113,14 @@ dependencies = [
 
 [[package]]
 name = "ouisync-rand-test-dir"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "rand 0.10.3",
 ]
 
 [[package]]
 name = "ouisync-repo-tool"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "futures-util",
  "ouisync",
@@ -3130,14 +3130,14 @@ dependencies = [
 
 [[package]]
 name = "ouisync-repogen"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "ouisync",
 ]
 
 [[package]]
 name = "ouisync-service"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "assert_matches",
@@ -3199,7 +3199,7 @@ dependencies = [
 
 [[package]]
 name = "ouisync-stress-test"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -3210,7 +3210,7 @@ dependencies = [
 
 [[package]]
 name = "ouisync-swarm"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3221,7 +3221,7 @@ dependencies = [
 
 [[package]]
 name = "ouisync-tracing-fmt"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "ansi_term",
  "tracing",
@@ -3230,7 +3230,7 @@ dependencies = [
 
 [[package]]
 name = "ouisync-utilities"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "async-trait",
  "btdht",
@@ -3246,7 +3246,7 @@ dependencies = [
 
 [[package]]
 name = "ouisync-vfs"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "bitflags 2.11.0",
  "camino",
@@ -4171,7 +4171,7 @@ checksum = "e1cf6437eb19a8f4a6cc0f7dca544973b0b78843adbfeb3683d1a94a0024a294"
 
 [[package]]
 name = "scoped_task"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "tokio",
 ]
@@ -4331,7 +4331,7 @@ dependencies = [
 
 [[package]]
 name = "shadow-runner"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "portable-atomic",
@@ -4603,7 +4603,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "state_monitor"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "deadlock",
  "indexmap",
@@ -4682,7 +4682,7 @@ dependencies = [
 
 [[package]]
 name = "stun-server-list"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "reqwest",
  "tokio",
