@@ -20,6 +20,7 @@ use ouisync_lib::{
     AccessMode, DebugPrinter, EntryType, Error, File, JointDirectory, JointEntry, JointEntryRef,
     Repository, Result,
 };
+use ouisync_redact::Redacted;
 use std::{
     convert::TryInto,
     ffi::OsStr,
@@ -597,7 +598,7 @@ impl Inner {
         Ok(())
     }
 
-    #[instrument(skip(self, inode, reply), fields(path, handle))]
+    #[instrument(skip(self, inode, offset, reply), fields(path, handle))]
     async fn readdir(
         &mut self,
         inode: Inode,
@@ -782,7 +783,10 @@ impl Inner {
         Ok(())
     }
 
-    #[instrument(skip(self, inode, flags), fields(path, ?flags))]
+    #[instrument(
+        skip(self, inode, offset, size, flags),
+        fields(path, offset = %Redacted::new(offset), size = %Redacted::new(size), ?flags)
+    )]
     async fn read(
         &mut self,
         inode: Inode,
@@ -815,8 +819,13 @@ impl Inner {
     }
 
     #[instrument(
-        skip(self, inode, data, flags),
-        fields(path, data.len = data.len(), ?flags)
+        skip(self, inode, offset, data, flags),
+        fields(
+            path,
+            offset = %Redacted::new(offset),
+            data.len = %Redacted::new(data.len()),
+            ?flags
+        )
     )]
     async fn write(
         &mut self,
@@ -891,14 +900,14 @@ impl Inner {
         record_fmt!(
             "src_path",
             "{}",
-            self.inodes.path_display(src_parent, Some(src_name)),
+            Redacted::new(self.inodes.path_display(src_parent, Some(src_name))),
         );
 
         let dst_name = dst_name.to_str().ok_or(Error::NonUtf8FileName)?;
         record_fmt!(
             "dst_path",
             "{}",
-            self.inodes.path_display(dst_parent, Some(dst_name)),
+            Redacted::new(self.inodes.path_display(dst_parent, Some(dst_name))),
         );
 
         let src_dir = self.inodes.get(src_parent).calculate_path();
@@ -945,7 +954,11 @@ impl Inner {
     }
 
     fn record_path(&self, inode: Inode, last: Option<&str>) {
-        record_fmt!("path", "{}", self.inodes.path_display(inode, last))
+        record_fmt!(
+            "path",
+            "{}",
+            Redacted::new(self.inodes.path_display(inode, last))
+        )
     }
 
     fn make_file_attr(&self, inode: Inode, entry_type: EntryType, len: u64) -> FileAttr {

@@ -42,6 +42,8 @@
 //!
 //! - [`str`], [`String`], [`Path`], [`PathBuf`], [`IpAddr`], [`Ipv4Addr`] and [`Ipv6Addr`]: the
 //!   whole value is replaced with a token.
+//! - The primitive integer types (e.g. for sizes): the whole value is replaced with the constant
+//!   string `<redacted>`, as there is little use in correlating them.
 //! - [`SocketAddr`], [`SocketAddrV4`] and [`SocketAddrV6`]: only the IP address is replaced with
 //!   a token, the port (and the IPv6 scope id) is kept.
 //! - References to any of the above.
@@ -246,6 +248,31 @@ macro_rules! impl_redact_whole {
 }
 
 impl_redact_whole!(str, IpAddr, Ipv4Addr, Ipv6Addr);
+
+/// Written in place of values which are redacted without a token.
+const REDACTED_PLACEHOLDER: &str = "<redacted>";
+
+macro_rules! impl_redact_placeholder {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl RedactDisplay for $ty {
+                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str(REDACTED_PLACEHOLDER)
+                }
+            }
+
+            impl RedactDebug for $ty {
+                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str(REDACTED_PLACEHOLDER)
+                }
+            }
+        )*
+    };
+}
+
+impl_redact_placeholder!(
+    u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize
+);
 
 impl RedactDisplay for String {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -498,6 +525,17 @@ mod tests {
         let r = Redacted::new("secret");
         assert_ne!(format!("{r:?}"), format!("{r}"));
         assert_eq!(format!("{r:?}"), Redacted::new("\"secret\"").to_string());
+    }
+
+    #[test]
+    fn integers() {
+        assert_eq!(Redacted::new(1234u64).to_string(), "<redacted>");
+        assert_eq!(Redacted::new(5678usize).to_string(), "<redacted>");
+        assert_eq!(format!("{:?}", Redacted::new(-1i64)), "<redacted>");
+        assert_eq!(
+            with_redaction(false, || Redacted::new(1234u64).to_string()),
+            "1234"
+        );
     }
 
     #[test]

@@ -11,6 +11,7 @@ use crate::{
 };
 use async_recursion::async_recursion;
 use futures_util::{StreamExt, stream};
+use ouisync_redact::Redacted;
 use std::{future, sync::Arc};
 use tokio::select;
 
@@ -282,7 +283,7 @@ mod scan {
                         Err(error) => {
                             // Continue processing the remaining entries
                             tracing::trace!(
-                                entry = entry.name(),
+                                entry = %Redacted::new(entry.name()),
                                 ?error,
                                 "Failed to open directory"
                             );

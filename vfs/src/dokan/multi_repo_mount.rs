@@ -1522,12 +1522,18 @@ fn decompose_path(path: &U16CStr) -> OperationResult<(Option<U16CString>, U16CSt
     let slice = path.as_slice();
 
     if slice.is_empty() {
-        tracing::error!("MultiRepoVFS path is too short, should start with '\\' {path:?}");
+        tracing::error!(
+            "MultiRepoVFS path is too short, should start with '\\' {:?}",
+            Redacted::new(path)
+        );
         return Err(STATUS_INVALID_PARAMETER);
     }
 
     if slice[0] != '\\' as u16 {
-        tracing::error!("MultiRepoVFS path does not start with '\\' {path:?}");
+        tracing::error!(
+            "MultiRepoVFS path does not start with '\\' {:?}",
+            Redacted::new(path)
+        );
         return Err(STATUS_INVALID_PARAMETER);
     }
 

@@ -313,7 +313,7 @@ impl VirtualFilesystem {
 
     // https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilea
     // https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile
-    #[instrument(skip_all, fields(?file_name))]
+    #[instrument(skip_all, fields(file_name = ?Redacted::new(file_name)))]
     #[allow(clippy::too_many_arguments)]
     async fn async_create_file<'c, 'h: 'c>(
         &'h self,
@@ -383,7 +383,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?file_name))]
+    #[instrument(skip_all, fields(file_name = ?Redacted::new(file_name)))]
     async fn async_cleanup<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         file_name: &U16CStr,
@@ -429,12 +429,15 @@ impl VirtualFilesystem {
             // Now all handles to this particular entry are closed, so we shouldn't get the
             // `ouisync_lib::Error::Locked` error.
             if let Err(error) = self.repo.remove_entry(to_delete.clone()).await {
-                tracing::warn!("Failed to delete file \"{to_delete:?}\" on close: {error:?}");
+                tracing::warn!(
+                    "Failed to delete file {:?} on close: {error:?}",
+                    Redacted::new(&to_delete)
+                );
             }
         }
     }
 
-    #[instrument(skip_all, fields(?_file_name))]
+    #[instrument(skip_all, fields(_file_name = ?Redacted::new(_file_name)))]
     async fn async_close_file<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -464,7 +467,7 @@ impl VirtualFilesystem {
             .block_on(self.async_close_file(file_name, info, context))
     }
 
-    #[instrument(skip_all, fields(?_file_name, offset))]
+    #[instrument(skip_all, fields(_file_name = ?Redacted::new(_file_name), offset))]
     async fn async_read_file<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -505,7 +508,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?_file_name, offset))]
+    #[instrument(skip_all, fields(_file_name = ?Redacted::new(_file_name), offset))]
     async fn async_write_file<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -553,7 +556,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?_file_name))]
+    #[instrument(skip_all, fields(_file_name = ?Redacted::new(_file_name)))]
     async fn async_flush_file_buffers<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -584,7 +587,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?file_name))]
+    #[instrument(skip_all, fields(file_name = ?Redacted::new(file_name)))]
     async fn async_get_file_information<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         file_name: &U16CStr,
@@ -631,7 +634,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?file_name))]
+    #[instrument(skip_all, fields(file_name = ?Redacted::new(file_name)))]
     async fn async_find_files<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         file_name: &U16CStr,
@@ -656,7 +659,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?file_name))]
+    #[instrument(skip_all, fields(file_name = ?Redacted::new(file_name)))]
     async fn async_find_files_with_pattern<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         file_name: &U16CStr,
@@ -690,7 +693,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?_file_name, file_attributes = file_attribute_to_string(_file_attributes)))]
+    #[instrument(skip_all, fields(_file_name = ?Redacted::new(_file_name), file_attributes = file_attribute_to_string(_file_attributes)))]
     async fn async_set_file_attributes<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -714,7 +717,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?_file_name))]
+    #[instrument(skip_all, fields(_file_name = ?Redacted::new(_file_name)))]
     async fn async_set_file_time<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -749,7 +752,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?_file_name))]
+    #[instrument(skip_all, fields(_file_name = ?Redacted::new(_file_name)))]
     async fn async_delete_file<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -773,7 +776,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?file_name))]
+    #[instrument(skip_all, fields(file_name = ?Redacted::new(file_name)))]
     async fn async_delete_directory<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         file_name: &U16CStr,
@@ -808,7 +811,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?file_name, ?new_file_name))]
+    #[instrument(skip_all, fields(file_name = ?Redacted::new(file_name), new_file_name = ?Redacted::new(new_file_name)))]
     async fn async_move_file<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         file_name: &U16CStr,
@@ -875,7 +878,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?file_name))]
+    #[instrument(skip_all, fields(file_name = ?Redacted::new(file_name)))]
     async fn async_set_end_of_file<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         file_name: &U16CStr,
@@ -901,7 +904,7 @@ impl VirtualFilesystem {
             .map_err(Error::into)
     }
 
-    #[instrument(skip_all, fields(?_file_name))]
+    #[instrument(skip_all, fields(_file_name = ?Redacted::new(_file_name)))]
     async fn async_set_allocation_size<'c, 'h: 'c, Super: FileSystemHandler<'c, 'h>>(
         &self,
         _file_name: &U16CStr,
@@ -1169,7 +1172,10 @@ fn to_path(path_cstr: &U16CStr) -> OperationResult<Utf8PathBuf> {
     let path_str: String = match path_cstr.to_string() {
         Ok(path_str) => path_str,
         Err(_) => {
-            tracing::warn!("Failed to convert U16CStr to Utf8Path: {path_cstr:?}");
+            tracing::warn!(
+                "Failed to convert U16CStr to Utf8Path: {:?}",
+                Redacted::new(path_cstr)
+            );
             return Err(STATUS_OBJECT_NAME_INVALID);
         }
     };

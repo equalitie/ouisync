@@ -292,7 +292,7 @@ impl AnyFile {
         match fs::File::open(path).await {
             Ok(file) => Ok(AnyFile::FsFile(file)),
             Err(error) => {
-                tracing::error!("Cannot open file {path:?}: {:?}", error);
+                tracing::error!("Cannot open file {:?}: {:?}", Redacted::new(path), error);
                 Err(error.into())
             }
         }
@@ -302,7 +302,7 @@ impl AnyFile {
         match fs::File::create(&path).await {
             Ok(file) => Ok(AnyFile::FsFile(file)),
             Err(error) => {
-                tracing::error!("Cannot open file {path:?}: {:?}", error);
+                tracing::error!("Cannot open file {:?}: {:?}", Redacted::new(path), error);
                 Err(error.into())
             }
         }
@@ -405,7 +405,7 @@ fn to_utf8_path(path: &Path) -> Result<&camino::Utf8Path, Error> {
     match camino::Utf8Path::from_path(path) {
         Some(path) => Ok(path),
         None => {
-            tracing::error!("Invalid repository path {path:?}");
+            tracing::error!("Invalid repository path {:?}", Redacted::new(path));
             Err(Error::InvalidArgument)
         }
     }
