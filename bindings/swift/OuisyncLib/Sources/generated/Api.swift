@@ -12,7 +12,7 @@ import MessagePack
 /// means the key can be cheaply cloned without actually cloning the data. Finally, the data is
 /// scrambled (overwritten with zeros) when the key is dropped to make sure it does not stay in
 /// the memory past its lifetime.
-public struct SecretKey {
+public struct SecretKey: CustomDebugStringConvertible {
     public let value: Data
 
     public var debugDescription: String { "\(type(of: self))(******)" }
@@ -27,7 +27,7 @@ public struct SecretKey {
 
 /// A simple wrapper over String to avoid certain kinds of attack. For more elaboration please see
 /// the documentation for the SecretKey structure.
-public struct Password {
+public struct Password: CustomDebugStringConvertible {
     public let value: String
 
     public var debugDescription: String { "\(type(of: self))(******)" }
