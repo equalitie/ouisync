@@ -433,11 +433,13 @@ struct ServiceEndpoint {
     std::optional<std::vector<uint8_t>> auth_key;
 };
 
+// NOTE: The message must not include the endpoint (or the config file content) because it contains
+// the auth key and the error might end up in a log.
 [[noreturn]] static
-void throw_invalid_address(std::string_view raw, std::string_view reason) {
+void throw_invalid_address(std::string_view reason) {
     throw system::system_error(
         make_error_code(error::service_endpoint_invalid),
-        "invalid service endpoint: " + std::string(raw) + " - " + std::string(reason)
+        "invalid service endpoint: " + std::string(reason)
     );
 }
 
@@ -451,12 +453,12 @@ asio::ip::tcp::endpoint parse_tcp_endpoint(std::string_view raw) {
     // ambiguously split on its last colon).
     asio::ip::make_address(std::string(raw), ec);
     if (!ec || raw.ends_with(']')) {
-        throw_invalid_address(raw, "missing port");
+        throw_invalid_address("missing port");
     }
 
     auto colon = raw.rfind(':');
     if (colon == std::string_view::npos) {
-        throw_invalid_address(raw, "invalid socket address");
+        throw_invalid_address("invalid socket address");
     }
 
     auto raw_host = raw.substr(0, colon);
@@ -468,17 +470,17 @@ asio::ip::tcp::endpoint parse_tcp_endpoint(std::string_view raw) {
 
     auto addr = asio::ip::make_address(std::string(raw_host), ec);
     if (ec) {
-        throw_invalid_address(raw, "invalid ip address");
+        throw_invalid_address("invalid ip address");
     }
 
     uint16_t port = 0;
     auto [ptr, port_ec] = std::from_chars(raw_port.data(), raw_port.data() + raw_port.size(), port);
     if (port_ec != std::errc() || ptr != raw_port.data() + raw_port.size()) {
-        throw_invalid_address(raw, "invalid port");
+        throw_invalid_address("invalid port");
     }
 
     if (port == 0) {
-        throw_invalid_address(raw, "port must not be zero");
+        throw_invalid_address("port must not be zero");
     }
 
     return asio::ip::tcp::endpoint(addr, port);
@@ -491,14 +493,14 @@ ServiceEndpoint parse_tcp_service_endpoint(std::string_view raw) {
     constexpr std::string_view auth_key_param = "?auth_key=";
 
     if (!raw.starts_with(scheme)) {
-        throw_invalid_address(raw, "unsupported scheme");
+        throw_invalid_address("unsupported scheme");
     }
 
     auto rest = raw.substr(scheme.size());
 
     auto param_pos = rest.find(auth_key_param);
     if (param_pos == std::string_view::npos) {
-        throw_invalid_address(raw, "missing auth_key query parameter");
+        throw_invalid_address("missing auth_key query parameter");
     }
 
     auto endpoint = parse_tcp_endpoint(rest.substr(0, param_pos));
@@ -511,7 +513,7 @@ ServiceEndpoint parse_tcp_service_endpoint(std::string_view raw) {
             std::back_inserter(auth_key)
         );
     } catch (const boost::algorithm::hex_decode_error&) {
-        throw_invalid_address(raw, "invalid auth_key");
+        throw_invalid_address("invalid auth_key");
     }
 
     return ServiceEndpoint { endpoint, std::move(auth_key) };
@@ -551,13 +553,13 @@ ServiceEndpoint read_service_endpoint(const boost::filesystem::path& config_dir_
     system::error_code ec;
     js::value value = js::parse(buffer.str(), ec);
     if (ec) {
-        throw_invalid_address(buffer.str(), "invalid json");
+        throw_invalid_address("invalid json");
     }
 
     auto raw = value.if_string();
 
     if (raw == nullptr) {
-        throw_invalid_address(buffer.str(), "not a string");
+        throw_invalid_address("not a string");
     }
 
     constexpr std::string_view unix_scheme = "unix://";
@@ -575,7 +577,7 @@ ServiceEndpoint read_service_endpoint(const boost::filesystem::path& config_dir_
             std::nullopt,
         };
 #else
-        throw_invalid_address(*raw, "unix domain sockets not supported on this platform");
+        throw_invalid_address("unix domain sockets not supported on this platform");
 #endif
     }
 
