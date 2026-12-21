@@ -1,3 +1,4 @@
+use ouisync_redact::{RedactDebug, RedactDisplay, write_redacted_debug, write_redacted_display};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::{
     fmt,
@@ -106,6 +107,31 @@ impl fmt::Display for PeerAddr {
     }
 }
 
+// Redact only the IP address, keep the protocol and the port.
+
+impl RedactDisplay for PeerAddr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tcp(_) => f.write_str("tcp/")?,
+            Self::Quic(_) => f.write_str("quic/")?,
+        }
+
+        write_redacted_display(self.socket_addr(), f)
+    }
+}
+
+impl RedactDebug for PeerAddr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tcp(_) => f.write_str("Tcp(")?,
+            Self::Quic(_) => f.write_str("Quic(")?,
+        }
+
+        write_redacted_debug(self.socket_addr(), f)?;
+        f.write_str(")")
+    }
+}
+
 impl Serialize for PeerAddr {
     fn serialize<S>(&self, s: S) -> Result<S::Ok, S::Error>
     where
@@ -143,7 +169,47 @@ enum SerdeProxy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ouisync_redact::{Redacted, with_redaction};
     use std::net::{Ipv4Addr, Ipv6Addr};
+
+    #[test]
+    fn redact() {
+        let ip = Ipv4Addr::new(192, 168, 1, 1);
+        let ip_token = Redacted::new(ip).to_string();
+
+        let addr = PeerAddr::Tcp((ip, 1234).into());
+        assert_eq!(
+            Redacted::new(addr).to_string(),
+            format!("tcp/{ip_token}:1234")
+        );
+        assert_eq!(
+            format!("{:?}", Redacted::new(addr)),
+            format!("Tcp({ip_token}:1234)")
+        );
+
+        let addr = PeerAddr::Quic((ip, 1234).into());
+        assert_eq!(
+            Redacted::new(addr).to_string(),
+            format!("quic/{ip_token}:1234")
+        );
+        assert_eq!(
+            format!("{:?}", Redacted::new(addr)),
+            format!("Quic({ip_token}:1234)")
+        );
+
+        let ip = Ipv6Addr::LOCALHOST;
+        let ip_token = Redacted::new(ip).to_string();
+        let addr = PeerAddr::Quic((ip, 1234).into());
+        assert_eq!(
+            Redacted::new(addr).to_string(),
+            format!("quic/[{ip_token}]:1234")
+        );
+
+        with_redaction(false, || {
+            assert_eq!(Redacted::new(addr).to_string(), addr.to_string());
+            assert_eq!(format!("{:?}", Redacted::new(addr)), format!("{addr:?}"));
+        });
+    }
 
     #[test]
     fn parse() {

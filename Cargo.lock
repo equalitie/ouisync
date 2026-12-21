@@ -3124,9 +3124,11 @@ name = "ouisync-redact"
 version = "0.10.2"
 dependencies = [
  "blake3",
+ "camino",
  "rand 0.10.3",
  "tracing",
  "tracing-subscriber",
+ "widestring",
 ]
 
 [[package]]

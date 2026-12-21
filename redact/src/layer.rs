@@ -119,7 +119,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Redacted, redact};
+    use crate::Redacted;
     use std::{
         io,
         sync::{Arc, Mutex},
@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn redact_on() {
         with_subscriber(true, |buffer| {
-            let value = redact(SECRET);
+            let value = Redacted::new(SECRET);
             log_all(&value);
 
             let output = buffer.take();
@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn redact_off() {
         with_subscriber(false, |buffer| {
-            let value = redact(SECRET);
+            let value = Redacted::new(SECRET);
             log_all(&value);
 
             let output = buffer.take();
@@ -227,7 +227,7 @@ mod tests {
     fn outside_of_layer_redacted() {
         with_subscriber(false, |_| {
             // Formatting outside of the subscriber is not affected by the layer.
-            assert_ne!(redact(SECRET).to_string(), SECRET);
+            assert_ne!(Redacted::new(SECRET).to_string(), SECRET);
         });
     }
 }
