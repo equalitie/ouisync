@@ -365,7 +365,17 @@ private fun readServiceEndpoint(configDir: String): ServiceEndpoint {
         }
     }
 
-    val raw = Json.decodeFromString<String>(conf.readText())
+    // NOTE: The exceptions thrown while parsing the endpoint are replaced with ones that don't
+    // include the original exception (not even as the cause), because its message might contain
+    // (parts of) the endpoint, including the auth key, and the exception might end up in a log.
+
+    val raw =
+        try {
+            Json.decodeFromString<String>(conf.readText())
+        } catch (e: IllegalArgumentException) {
+            // Includes `SerializationException`
+            throw IllegalArgumentException("invalid service endpoint: malformed config file")
+        }
 
     if (raw.startsWith(UNIX_SCHEME)) {
         // Relative path is resolved against the config dir.
@@ -374,38 +384,49 @@ private fun readServiceEndpoint(configDir: String): ServiceEndpoint {
         return ServiceEndpoint(SocketAddress.Unix(resolved.path), null)
     }
 
-    val uri = URI(raw)
+    val uri =
+        try {
+            URI(raw)
+        } catch (e: URISyntaxException) {
+            throw IllegalArgumentException("invalid service endpoint: malformed URI")
+        }
 
     if (uri.scheme != "tcp") {
-        throw IllegalArgumentException("invalid service endpoint: $uri - unsupported scheme")
+        throw IllegalArgumentException("invalid service endpoint: unsupported scheme")
     }
 
     val authKey =
-        uri.rawQuery
-            ?.split("&")
-            ?.map { it.split("=", limit = 2) }
-            ?.firstOrNull { URLDecoder.decode(it[0], StandardCharsets.UTF_8) == "auth_key" }
-            ?.let {
-                if (it.size > 1) {
-                    URLDecoder.decode(it[1], StandardCharsets.UTF_8)
-                } else {
-                    null
+        try {
+            uri.rawQuery
+                ?.split("&")
+                ?.map { it.split("=", limit = 2) }
+                ?.firstOrNull { URLDecoder.decode(it[0], StandardCharsets.UTF_8) == "auth_key" }
+                ?.let {
+                    if (it.size > 1) {
+                        URLDecoder.decode(it[1], StandardCharsets.UTF_8)
+                    } else {
+                        null
+                    }
                 }
-            }
-            ?.let { it.hexToByteArray() }
+                ?.let { it.hexToByteArray() }
+        } catch (e: IllegalArgumentException) {
+            // Invalid percent-encoding (`URLDecoder`) or invalid hex (`hexToByteArray` throws
+            // `NumberFormatException`, a subclass of `IllegalArgumentException`).
+            null
+        }
 
     if (authKey == null) {
-        throw IllegalArgumentException("invalid service endpoint: $uri - missing or invalid auth_key")
+        throw IllegalArgumentException("invalid service endpoint: missing or invalid auth_key")
     }
 
     // Missing port is reported as -1
     if (uri.port < 0) {
-        throw IllegalArgumentException("invalid service endpoint: $uri - missing port")
+        throw IllegalArgumentException("invalid service endpoint: missing port")
     }
 
     // Port 0 is only meaningful to the service (bind to random port), not to the client.
     if (uri.port == 0) {
-        throw IllegalArgumentException("invalid service endpoint: $uri - port must not be zero")
+        throw IllegalArgumentException("invalid service endpoint: port must not be zero")
     }
 
     return ServiceEndpoint(SocketAddress.Tcp(InetSocketAddress(uri.host, uri.port)), authKey)
