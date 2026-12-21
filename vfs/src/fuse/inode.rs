@@ -239,7 +239,7 @@ impl fmt::Display for PathDisplay<'_> {
 // content.
 impl RedactDisplay for PathDisplay<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_redacted_display(&self.to_string(), f)
+        write_redacted_display(self, f)
     }
 }
 

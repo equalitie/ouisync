@@ -1,4 +1,4 @@
-use ouisync_redact::{RedactDebug, RedactDisplay, write_redacted_debug, write_redacted_display};
+use ouisync_redact::{RedactDebug, RedactDisplay};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::{
     fmt,
@@ -116,7 +116,7 @@ impl RedactDisplay for PeerAddr {
             Self::Quic(_) => f.write_str("quic/")?,
         }
 
-        write_redacted_display(self.socket_addr(), f)
+        RedactDisplay::fmt(self.socket_addr(), f)
     }
 }
 
@@ -127,7 +127,7 @@ impl RedactDebug for PeerAddr {
             Self::Quic(_) => f.write_str("Quic(")?,
         }
 
-        write_redacted_debug(self.socket_addr(), f)?;
+        RedactDebug::fmt(self.socket_addr(), f)?;
         f.write_str(")")
     }
 }

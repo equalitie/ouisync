@@ -52,7 +52,8 @@
 //!
 //! Other types can implement the traits to define their own redacted form, typically by writing
 //! the non-sensitive parts as is and the sensitive parts with [`write_redacted_display`] /
-//! [`write_redacted_debug`].
+//! [`write_redacted_debug`] (which replace a value with the token of its [`Display`] / [`Debug`]
+//! output) or with the [`RedactDisplay`] / [`RedactDebug`] impls of the parts.
 //!
 //! # The token
 //!
@@ -183,24 +184,24 @@ pub trait RedactDebug {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result;
 }
 
-/// Writes the redacted form of `value` (as defined by its [`RedactDisplay`] impl) into `f`,
-/// regardless of the redaction mode. Useful for writing the sensitive parts of a value when
-/// implementing [`RedactDisplay`] for it.
+/// Writes the token of the [`Display`] output of `value` into `f`, regardless of the redaction
+/// mode. Useful for writing the sensitive parts of a value when implementing [`RedactDisplay`] or
+/// [`RedactDebug`] for it.
 pub fn write_redacted_display<T>(value: &T, f: &mut fmt::Formatter<'_>) -> fmt::Result
 where
-    T: RedactDisplay + ?Sized,
+    T: Display + ?Sized,
 {
-    RedactDisplay::fmt(value, f)
+    write_token(format_args!("{value}"), f)
 }
 
-/// Writes the redacted form of `value` (as defined by its [`RedactDebug`] impl) into `f`,
-/// regardless of the redaction mode. Useful for writing the sensitive parts of a value when
-/// implementing [`RedactDebug`] for it.
+/// Writes the token of the [`Debug`] output of `value` into `f`, regardless of the redaction mode.
+/// Useful for writing the sensitive parts of a value when implementing [`RedactDisplay`] or
+/// [`RedactDebug`] for it.
 pub fn write_redacted_debug<T>(value: &T, f: &mut fmt::Formatter<'_>) -> fmt::Result
 where
-    T: RedactDebug + ?Sized,
+    T: Debug + ?Sized,
 {
-    RedactDebug::fmt(value, f)
+    write_token(format_args!("{value:?}"), f)
 }
 
 impl<T: RedactDisplay + ?Sized> RedactDisplay for &T {
@@ -234,13 +235,13 @@ macro_rules! impl_redact_whole {
         $(
             impl RedactDisplay for $ty {
                 fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    write_token(format_args!("{self}"), f)
+                    write_redacted_display(self, f)
                 }
             }
 
             impl RedactDebug for $ty {
                 fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    write_token(format_args!("{self:?}"), f)
+                    write_redacted_debug(self, f)
                 }
             }
         )*
@@ -288,13 +289,13 @@ impl RedactDebug for String {
 
 impl RedactDisplay for Path {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_token(format_args!("{}", self.display()), f)
+        write_redacted_display(&self.display(), f)
     }
 }
 
 impl RedactDebug for Path {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_token(format_args!("{self:?}"), f)
+        write_redacted_debug(self, f)
     }
 }
 
@@ -372,19 +373,19 @@ impl RedactDebug for SocketAddr {
 
 #[cfg(feature = "widestring")]
 mod widestring_impls {
-    use super::{RedactDebug, RedactDisplay, write_token};
+    use super::{RedactDebug, RedactDisplay, write_redacted_debug, write_redacted_display};
     use std::fmt;
     use widestring::{U16CStr, U16CString};
 
     impl RedactDisplay for U16CStr {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write_token(format_args!("{}", self.display()), f)
+            write_redacted_display(&self.display(), f)
         }
     }
 
     impl RedactDebug for U16CStr {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write_token(format_args!("{self:?}"), f)
+            write_redacted_debug(self, f)
         }
     }
 
@@ -403,19 +404,19 @@ mod widestring_impls {
 
 #[cfg(feature = "camino")]
 mod camino_impls {
-    use super::{RedactDebug, RedactDisplay, write_token};
+    use super::{RedactDebug, RedactDisplay, write_redacted_debug, write_redacted_display};
     use camino::{Utf8Path, Utf8PathBuf};
     use std::fmt;
 
     impl RedactDisplay for Utf8Path {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write_token(format_args!("{self}"), f)
+            write_redacted_display(self, f)
         }
     }
 
     impl RedactDebug for Utf8Path {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write_token(format_args!("{self:?}"), f)
+            write_redacted_debug(self, f)
         }
     }
 
