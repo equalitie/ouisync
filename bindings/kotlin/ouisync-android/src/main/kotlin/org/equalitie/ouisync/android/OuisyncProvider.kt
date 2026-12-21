@@ -165,18 +165,14 @@ class OuisyncProvider : DocumentsProvider() {
     }
 
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
-        Log.v(TAG, "isChildDocument($parentDocumentId, $documentId)")
         return Locator.parse(documentId).isChildOf(Locator.parse(parentDocumentId))
     }
 
     override fun getDocumentType(documentId: String): String {
-        Log.v(TAG, "getDocumentType($documentId)")
         return getFileMimeType(Locator.parse(documentId).name)
     }
 
     override fun queryRoots(projection: Array<String>?): Cursor {
-        Log.v(TAG, "queryRoots(${projection?.contentToString()})")
-
         val context = requireNotNull(context)
         val uri = DocumentsContract.buildRootsUri(requireNotNull(authority))
 
@@ -203,11 +199,6 @@ class OuisyncProvider : DocumentsProvider() {
         projection: Array<String>?,
         sortOrder: String?,
     ): Cursor = run {
-        Log.v(
-            TAG,
-            "queryChildDocuments($parentDocumentId, ${projection?.contentToString()}, $sortOrder)",
-        )
-
         val locator = Locator.parse(parentDocumentId)
         val context = requireNotNull(context)
         val uri = DocumentsContract.buildChildDocumentsUri(requireNotNull(authority), parentDocumentId)
@@ -274,8 +265,6 @@ class OuisyncProvider : DocumentsProvider() {
     }
 
     override fun queryDocument(documentId: String?, projection: Array<String>?): Cursor = run {
-        Log.v(TAG, "queryDocument($documentId, ${projection?.contentToString()})")
-
         val locator = Locator.parse(documentId)
         val context = requireNotNull(context)
         val uri = DocumentsContract.buildDocumentUri(requireNotNull(authority), documentId)
@@ -300,8 +289,6 @@ class OuisyncProvider : DocumentsProvider() {
         mode: String,
         signal: CancellationSignal?,
     ): ParcelFileDescriptor {
-        Log.v(TAG, "openDocument($documentId, $mode, ..)")
-
         val context = requireNotNull(context)
         val locator = Locator.parse(documentId)
         val storage = context.getSystemService(Context.STORAGE_SERVICE) as StorageManager
@@ -319,8 +306,6 @@ class OuisyncProvider : DocumentsProvider() {
         mimeType: String,
         displayName: String,
     ): String = run {
-        Log.v(TAG, "createDocument($parentDocumentId, $mimeType, $displayName)")
-
         val parentLocator = Locator.parse(parentDocumentId)
 
         if (parentLocator.isRoot()) {
@@ -342,8 +327,6 @@ class OuisyncProvider : DocumentsProvider() {
     }
 
     override fun deleteDocument(documentId: String) = run {
-        Log.v(TAG, "deleteDocument($documentId)")
-
         val locator = Locator.parse(documentId)
         require(!locator.isRoot())
 
@@ -363,8 +346,6 @@ class OuisyncProvider : DocumentsProvider() {
     }
 
     override fun renameDocument(documentId: String, displayName: String): String? = run {
-        Log.v(TAG, "renameDocument($documentId, $displayName)")
-
         val srcLocator = Locator.parse(documentId)
 
         if (srcLocator.path.isEmpty()) {
@@ -385,8 +366,6 @@ class OuisyncProvider : DocumentsProvider() {
         sourceParentDocumentId: String,
         targetParentDocumentId: String,
     ): String = run {
-        Log.v(TAG, "moveDocument($sourceDocumentId, $sourceParentDocumentId, $targetParentDocumentId)")
-
         val srcLocator = Locator.parse(sourceDocumentId)
 
         if (srcLocator.path.isEmpty()) {
@@ -572,7 +551,7 @@ class OuisyncProvider : DocumentsProvider() {
             } catch (e: Exception) {
                 // Nothing the caller could do about it. Also, if the session is gone (e.g. the
                 // service was restarted), the file has already been closed along with it.
-                Log.w(TAG, "failed to close $locator: $e")
+                Log.w(TAG, "failed to close file: $e")
             }
         }
 
@@ -585,7 +564,7 @@ class OuisyncProvider : DocumentsProvider() {
             } catch (e: Exception) {
                 Log.e(
                     TAG,
-                    "uncaught exception in ${ProxyCallback::class.simpleName}.$name with $locator",
+                    "uncaught exception in ${ProxyCallback::class.simpleName}.$name",
                     e,
                 )
 
@@ -607,7 +586,6 @@ class OuisyncProvider : DocumentsProvider() {
                     val contentResolver = requireNotNull(context).contentResolver
                     val job =
                         scope.launch {
-                            Log.v(TAG, "subscribe to $uri")
                             repo.subscribe().collect { contentResolver.notifyChange(uri, null) }
                         }
 
@@ -625,7 +603,6 @@ class OuisyncProvider : DocumentsProvider() {
             data.refcount -= 1
 
             if (data.refcount <= 0) {
-                Log.v(TAG, "unsubscribe from $uri")
                 data.job.cancel()
                 entries.remove(key)
             }

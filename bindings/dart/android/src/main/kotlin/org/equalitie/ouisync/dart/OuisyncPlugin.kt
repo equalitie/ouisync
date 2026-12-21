@@ -267,7 +267,7 @@ class OuisyncPlugin :
         try {
             context.startActivity(intent)
         } catch (e: ActivityNotFoundException) {
-            Log.d(TAG, "no default app found for $uri")
+            Log.d(TAG, "no default app to handle the file found")
             return false
         } catch (e: Exception) {
             Log.e(TAG, "failed to start activity", e)
@@ -288,7 +288,7 @@ class OuisyncPlugin :
         try {
             context.startActivity(Intent.createChooser(intent, null))
         } catch (e: ActivityNotFoundException) {
-            Log.d(TAG, "no app found for $uri")
+            Log.d(TAG, "no app to handle the file found")
             return false
         }
 
