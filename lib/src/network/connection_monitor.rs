@@ -68,7 +68,7 @@ impl ConnectionMonitor {
         *self.state.get() = State::Active;
         *self.runtime_id.get() = Some(*runtime_id.as_public_key());
         self.span
-            .record("runtime_id", field::debug(runtime_id.as_public_key()));
+            .record("runtime_id", field::debug(Redacted::new(runtime_id)));
     }
 }
 

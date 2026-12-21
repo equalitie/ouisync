@@ -7,9 +7,10 @@ use crate::crypto::{
     sign::{Keypair, PublicKey, Signature},
 };
 use ouisync_macros::api;
+use ouisync_redact::{RedactDebug, write_redacted_display};
 use rand::{CryptoRng, Rng};
 use serde::{Deserialize, Serialize};
-use std::io;
+use std::{fmt, io};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub struct SecretRuntimeId {
@@ -42,7 +43,7 @@ impl From<Keypair> for SecretRuntimeId {
     }
 }
 
-#[derive(PartialEq, Eq, Ord, PartialOrd, Hash, Clone, Copy, Deserialize, Serialize, Debug)]
+#[derive(PartialEq, Eq, Ord, PartialOrd, Hash, Clone, Copy, Deserialize, Serialize)]
 #[serde(transparent)]
 #[api(repr(Bytes))]
 pub struct PublicRuntimeId {
@@ -72,6 +73,21 @@ impl PublicRuntimeId {
 
     pub fn as_public_key(&self) -> &PublicKey {
         &self.public
+    }
+}
+
+impl fmt::Debug for PublicRuntimeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.public, f)
+    }
+}
+
+// Runtime ids are redacted because they identify peers (including us) across connections and
+// repositories. The token is derived from the whole id (not from its truncated `Debug` form) so
+// different ids get different tokens.
+impl RedactDebug for PublicRuntimeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_redacted_display(&self.public, f)
     }
 }
 
@@ -137,4 +153,26 @@ where
     let mut out = [0u8; N];
     io.read_exact(&mut out).await?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ouisync_redact::{Redacted, with_redaction};
+
+    #[test]
+    fn redact() {
+        let id0 = SecretRuntimeId::random().public();
+        let id1 = SecretRuntimeId::random().public();
+
+        let token0 = format!("{:?}", Redacted::new(id0));
+        assert!(!token0.contains(&format!("{:?}", id0)));
+        assert_eq!(format!("{:?}", Redacted::new(id0)), token0);
+        assert_ne!(format!("{:?}", Redacted::new(id1)), token0);
+
+        assert_eq!(
+            with_redaction(false, || format!("{:?}", Redacted::new(id0))),
+            format!("{:?}", id0.as_public_key())
+        );
+    }
 }

@@ -212,7 +212,10 @@ impl NetworkBuilder {
         inner.spawn(inner.clone().run_peer_exchange(pex_discovery_rx));
         inner.spawn(inner.clone().keep_stacks_bound());
 
-        tracing::debug!(this_runtime_id = ?this_runtime_id_public.as_public_key(), "Network created");
+        tracing::debug!(
+            this_runtime_id = ?Redacted::new(this_runtime_id_public),
+            "Network created"
+        );
 
         Network {
             inner,
