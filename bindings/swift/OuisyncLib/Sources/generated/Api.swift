@@ -149,8 +149,10 @@ public enum SetLocalSecret {
 
 /// Token to share a repository. It can be encoded as a URL-formatted string and transmitted to
 /// other replicas.
-public struct ShareToken {
+public struct ShareToken: CustomDebugStringConvertible {
     public let value: String
+
+    public var debugDescription: String { "\(type(of: self))(******)" }
 
     internal func encodeToMsgPack() -> MessagePackValue { .string(value) }
     internal static func decodeFromMsgPack(_ v: MessagePackValue) -> Self? {
