@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the service is up to the caller. Closing the session ends its subscriptions
 - Lower the deployment targets of the Swift bindings to iOS 15 and macOS 12
 - Support cancelling `Subscription::async_receive` in the C++ bindings
+- Sensitive information (e.g., IP addresses) is now redacted from the logs
 
 ## [v0.10.2](https://github.com/equalitie/ouisync/compare/v0.10.1...v0.10.2) - 2026-11-04
 
