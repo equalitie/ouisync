@@ -45,6 +45,7 @@ use deadlock::{BlockingMutex, BlockingRwLock};
 use futures_util::{StreamExt, stream};
 use futures_util::{TryStreamExt, future};
 use metrics::{NoopRecorder, Recorder};
+use ouisync_redact::Redacted;
 use scoped_task::ScopedJoinHandle;
 use state_monitor::StateMonitor;
 use std::{
@@ -560,7 +561,7 @@ impl Repository {
 
                 if let Err(error) = std::fs::remove_file(self.path) {
                     tracing::error!(
-                        path = ?self.path,
+                        path = ?Redacted::new(self.path),
                         ?error,
                         "failed to delete partially exported repository",
                     );

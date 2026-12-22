@@ -13,6 +13,7 @@ use metrics::{Gauge, Key, KeyName, Label, Level, Metadata, Recorder, Unit};
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusRecorder};
 use ouisync::{Network, PeerInfoCollector, PeerState, PublicRuntimeId};
 use ouisync_net::tcp::accept_with_retries;
+use ouisync_redact::Redacted;
 use scoped_task::ScopedAbortHandle;
 use std::{
     collections::HashMap,
@@ -228,7 +229,7 @@ async fn start(
                         Err(error) => tracing::debug!(?error, "connection failed"),
                     }
                 }
-                .instrument(tracing::info_span!("client", %addr));
+                .instrument(tracing::info_span!("client", addr = %Redacted::new(addr)));
 
                 tasks.spawn(task);
             }

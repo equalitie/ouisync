@@ -77,7 +77,7 @@ where
 }
 
 impl<T> ConfigEntry<'_, T> {
-    #[instrument(name = "config.set", skip_all, fields(key = self.key.name), err(Debug))]
+    #[instrument(name = "config.set", skip_all, fields(key = self.key.name))]
     pub async fn set<U>(&self, value: &U) -> Result<(), ConfigError>
     where
         T: Borrow<U>,
@@ -129,10 +129,7 @@ impl<T> ConfigEntry<'_, T> {
         match fs::remove_file(self.path()).await {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => {
-                tracing::error!(?error);
-                Err(error.into())
-            }
+            Err(error) => Err(error.into()),
         }
     }
 
@@ -155,28 +152,19 @@ where
                 return Err(ConfigError::NotFound);
             }
             Err(error) => {
-                tracing::error!(?error);
                 return Err(error.into());
             }
         };
 
         let content: String = str::from_utf8(&content)
-            .map_err(|error| ConfigError::Malformed(Box::new(error)))
-            .map_err(|error| {
-                tracing::error!(?error);
-                error
-            })?
+            .map_err(|error| ConfigError::Malformed(Box::new(error)))?
             .lines()
             .map(|line| line.trim())
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .collect();
 
         let value = serde_json::from_str(&content)
-            .map_err(|error| ConfigError::Malformed(Box::new(error)))
-            .map_err(|error| {
-                tracing::error!(?error);
-                error
-            })?;
+            .map_err(|error| ConfigError::Malformed(Box::new(error)))?;
 
         Ok(value)
     }

@@ -33,6 +33,7 @@ use ouisync::{
     crypto::{Hashable, Password, PasswordSalt, cipher::SecretKey},
 };
 use ouisync_macros::api;
+use ouisync_redact::Redacted;
 #[cfg(feature = "vfs")]
 use ouisync_vfs::{MultiRepoMount, MultiRepoVFS};
 use state_monitor::{MonitorId, StateMonitor};
@@ -846,7 +847,7 @@ impl State {
         let value = self.session_get_default_repository_expiration().await?;
         repository::set_repository_expiration(holder.repository(), value).await?;
 
-        tracing::info!(name = holder.short_name(), "repository created");
+        tracing::info!(name = ?Redacted::new(holder.short_name()), "repository created");
 
         let handle = match self.repos.try_insert(holder) {
             Ok(handle) => handle,
@@ -856,7 +857,7 @@ impl State {
                 if let Err(error) = holder.close().await {
                     tracing::warn!(
                         "Failed to close a redundantly opened repo {:?}, {error:?}",
-                        holder.path()
+                        Redacted::new(holder.path())
                     )
                 }
                 return Err(Error::AlreadyExists);
@@ -911,7 +912,8 @@ impl State {
                     // whether the repo already exists.
                     if let Err(error) = holder.close().await {
                         tracing::warn!(
-                            "Failed to close a redundantly opened repo {path:?}, {error:?}"
+                            "Failed to close a redundantly opened repo {:?}, {error:?}",
+                            Redacted::new(&path)
                         )
                     }
                     return Err(Error::AlreadyExists);
@@ -935,7 +937,7 @@ impl State {
         {
             tracing::error!(
                 ?error,
-                name = holder.short_name(),
+                name = ?Redacted::new(holder.short_name()),
                 "failed to unmount repository"
             );
         }
@@ -952,7 +954,7 @@ impl State {
 
         self.store.remove_empty_ancestor_dirs(holder.path()).await?;
 
-        tracing::info!(name = holder.short_name(), "repository deleted");
+        tracing::info!(name = ?Redacted::new(holder.short_name()), "repository deleted");
 
         Ok(())
     }
@@ -968,7 +970,7 @@ impl State {
         {
             tracing::error!(
                 ?error,
-                name = holder.short_name(),
+                name = ?Redacted::new(holder.short_name()),
                 "failed to unmount repository"
             );
         }
@@ -2253,7 +2255,7 @@ impl State {
 
         for store_dir in store_dirs {
             if !fs::try_exists(store_dir).await.unwrap_or(false) {
-                tracing::warn!("store dir doesn't exist: {}", store_dir.display());
+                tracing::debug!("store dir doesn't exist: {}", store_dir.display());
                 continue;
             }
 
@@ -2263,7 +2265,7 @@ impl State {
                 let entry = match entry {
                     Ok(entry) => entry,
                     Err(error) => {
-                        tracing::error!(?error, "failed to read directory entry");
+                        tracing::debug!(?error, "failed to read directory entry");
                         continue;
                     }
                 };
@@ -2291,13 +2293,13 @@ impl State {
             let holder = match result {
                 Ok(holder) => holder,
                 Err(error) => {
-                    tracing::error!(?error, ?path, "failed to open repository");
+                    tracing::error!(?error, path = ?Redacted::new(&path), "failed to open repository");
                     continue;
                 }
             };
 
             if self.repos.try_insert(holder).is_err() {
-                tracing::error!(?path, "repository already exists");
+                tracing::debug!(path = ?Redacted::new(&path), "repository already exists");
                 continue;
             }
         }
@@ -2316,7 +2318,7 @@ impl State {
                     if let Err(error) = mounter.remove(holder.short_name()) {
                         tracing::warn!(
                             ?error,
-                            repo = holder.short_name(),
+                            repo = ?Redacted::new(holder.short_name()),
                             "failed to unmount repository",
                         );
                     }
@@ -2327,7 +2329,7 @@ impl State {
                 if let Err(error) = holder.close().await {
                     tracing::warn!(
                         ?error,
-                        repo = holder.short_name(),
+                        repo = ?Redacted::new(holder.short_name()),
                         "failed to close repository"
                     );
                 }

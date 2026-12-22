@@ -29,6 +29,7 @@ use crate::{
     version_vector::VersionVector,
 };
 use async_recursion::async_recursion;
+use ouisync_redact::Redacted;
 use std::{cmp::Ordering, fmt, mem};
 use tracing::instrument;
 
@@ -149,7 +150,7 @@ impl Directory {
     }
 
     /// Creates a new subdirectory of this directory.
-    #[instrument(skip(self))]
+    #[instrument(skip(self, name), fields(name = %Redacted::new(&name)))]
     pub(crate) async fn create_directory(&mut self, name: String) -> Result<Self> {
         let blob_id = rand::random();
         let lock = self
@@ -222,7 +223,7 @@ impl Directory {
     /// One exception is when removing a remote entry which also has a concurrent local version. In
     /// that case the version vector of the local entry is bumped to be happens-after the one to be
     /// removed. This effectively removes the remote entry while keeping the local one.
-    #[instrument(skip(self))]
+    #[instrument(skip(self, name), fields(name = %Redacted::new(name)))]
     pub(crate) async fn remove_entry(
         &mut self,
         name: &str,
@@ -272,7 +273,7 @@ impl Directory {
     /// This method is meant to be used during the merge algorithm which is why it *doesn't* bump
     /// the version vector of this directory (or any of its ancestors). For removing entries
     /// locally, use [`Self::remove_entry`] instead.
-    #[instrument()]
+    #[instrument(skip(self, name), fields(name = %Redacted::new(name)))]
     pub(crate) async fn create_tombstone(
         &mut self,
         name: &str,

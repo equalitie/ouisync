@@ -20,6 +20,7 @@ use ouisync_lib::{
     AccessMode, DebugPrinter, EntryType, Error, File, JointDirectory, JointEntry, JointEntryRef,
     Repository, Result,
 };
+use ouisync_redact::Redacted;
 use std::{
     convert::TryInto,
     ffi::OsStr,
@@ -423,7 +424,7 @@ struct Inner {
 }
 
 impl Inner {
-    #[instrument(skip(self, parent, name), fields(path), err(Debug))]
+    #[instrument(skip(self, parent, name), fields(path))]
     async fn lookup(&mut self, parent: Inode, name: &OsStr) -> Result<FileAttr> {
         let name = name.to_str().ok_or(Error::NonUtf8FileName)?;
 
@@ -454,7 +455,7 @@ impl Inner {
         self.inodes.forget(inode, lookups)
     }
 
-    #[instrument(skip(self, inode), fields(path), err(Debug))]
+    #[instrument(skip(self, inode), fields(path))]
     async fn getattr(&mut self, inode: Inode) -> Result<FileAttr> {
         self.record_path(inode, None);
 
@@ -469,8 +470,7 @@ impl Inner {
             self, inode, mode, uid, gid, size, atime, mtime, ctime, handle, crtime, chgtime,
             bkuptime, flags
         ),
-        fields(path),
-        err(Debug)
+        fields(path)
     )]
     async fn setattr(
         &mut self,
@@ -576,7 +576,7 @@ impl Inner {
         Ok(self.make_file_attr(inode, entry_type, entry_len))
     }
 
-    #[instrument(skip(self, inode, flags), fields(path, ?flags), err(Debug))]
+    #[instrument(skip(self, inode, flags), fields(path, ?flags))]
     async fn opendir(&mut self, inode: Inode, flags: OpenFlags) -> Result<FileHandle> {
         self.record_path(inode, None);
 
@@ -586,7 +586,7 @@ impl Inner {
         Ok(handle)
     }
 
-    #[instrument(skip(self, inode, flags), fields(path, handle, ?flags), err(Debug))]
+    #[instrument(skip(self, inode, flags), fields(path, handle, ?flags))]
     fn releasedir(&mut self, inode: Inode, handle: FileHandle, flags: OpenFlags) -> Result<()> {
         self.record_path(inode, None);
 
@@ -598,7 +598,7 @@ impl Inner {
         Ok(())
     }
 
-    #[instrument(skip(self, inode, reply), fields(path, handle), err(Debug))]
+    #[instrument(skip(self, inode, offset, reply), fields(path, handle))]
     async fn readdir(
         &mut self,
         inode: Inode,
@@ -662,7 +662,7 @@ impl Inner {
         Ok(())
     }
 
-    #[instrument(skip(self, parent, name), fields(path), err(Debug))]
+    #[instrument(skip(self, parent, name), fields(path))]
     async fn mkdir(
         &mut self,
         parent: Inode,
@@ -687,7 +687,7 @@ impl Inner {
         Ok(self.make_file_attr(inode, EntryType::Directory, len))
     }
 
-    #[instrument(skip(self, parent, name), fields(path), err(Debug))]
+    #[instrument(skip(self, parent, name), fields(path))]
     async fn rmdir(&mut self, parent: Inode, name: &OsStr) -> Result<()> {
         let name = name.to_str().ok_or(Error::NonUtf8FileName)?;
         self.record_path(parent, Some(name));
@@ -696,7 +696,7 @@ impl Inner {
         self.repository.remove_entry(parent_path.join(name)).await
     }
 
-    #[instrument(skip(self, inode), fields(path), err(Debug))]
+    #[instrument(skip(self, inode), fields(path))]
     async fn fsyncdir(&mut self, inode: Inode, handle: FileHandle, datasync: bool) -> Result<()> {
         self.record_path(inode, None);
 
@@ -705,7 +705,7 @@ impl Inner {
         Ok(())
     }
 
-    #[instrument(skip_all, fields(path, mode, umask, ?flags), err(Debug))]
+    #[instrument(skip_all, fields(path, mode, umask, ?flags))]
     async fn create(
         &mut self,
         parent: Inode,
@@ -738,7 +738,7 @@ impl Inner {
         Ok((attr, handle, 0))
     }
 
-    #[instrument(skip_all, fields(path, ?flags), err(Debug))]
+    #[instrument(skip_all, fields(path, ?flags))]
     async fn open(&mut self, inode: Inode, flags: OpenFlags) -> Result<(FileHandle, u32)> {
         self.record_path(inode, None);
 
@@ -761,7 +761,7 @@ impl Inner {
         Ok((handle, 0))
     }
 
-    #[instrument(skip(self, inode, flags), fields(path, ?flags), err(Debug))]
+    #[instrument(skip(self, inode, flags), fields(path, ?flags))]
     async fn release(
         &mut self,
         inode: Inode,
@@ -783,7 +783,10 @@ impl Inner {
         Ok(())
     }
 
-    #[instrument(skip(self, inode, flags), fields(path, ?flags), err(Debug))]
+    #[instrument(
+        skip(self, inode, offset, size, flags),
+        fields(path, offset = %Redacted::new(offset), size = %Redacted::new(size), ?flags)
+    )]
     async fn read(
         &mut self,
         inode: Inode,
@@ -816,9 +819,13 @@ impl Inner {
     }
 
     #[instrument(
-        skip(self, inode, data, flags),
-        fields(path, data.len = data.len(), ?flags),
-        err(Debug)
+        skip(self, inode, offset, data, flags),
+        fields(
+            path,
+            offset = %Redacted::new(offset),
+            data.len = %Redacted::new(data.len()),
+            ?flags
+        )
     )]
     async fn write(
         &mut self,
@@ -847,14 +854,14 @@ impl Inner {
         Ok(data.len().try_into().unwrap_or(u32::MAX))
     }
 
-    #[instrument(skip(self, inode), fields(path), err(Debug))]
+    #[instrument(skip(self, inode), fields(path))]
     async fn flush(&mut self, inode: Inode, handle: FileHandle) -> Result<()> {
         self.record_path(inode, None);
 
         self.entries.get_file_mut(handle)?.flush().await
     }
 
-    #[instrument(skip(self, inode), fields(path), err(Debug))]
+    #[instrument(skip(self, inode), fields(path))]
     async fn fsync(&mut self, inode: Inode, handle: FileHandle, datasync: bool) -> Result<()> {
         self.record_path(inode, None);
 
@@ -862,7 +869,7 @@ impl Inner {
         self.entries.get_file_mut(handle)?.flush().await
     }
 
-    #[instrument(skip(self, parent, name), fields(path), err(Debug))]
+    #[instrument(skip(self, parent, name), fields(path))]
     async fn unlink(&mut self, parent: Inode, name: &OsStr) -> Result<()> {
         let name = name.to_str().ok_or(Error::NonUtf8FileName)?;
         self.record_path(parent, Some(name));
@@ -874,8 +881,7 @@ impl Inner {
 
     #[instrument(
         skip(self, src_parent, src_name, dst_parent, dst_name),
-        fields(src_path, dst_path),
-        err(Debug)
+        fields(src_path, dst_path)
     )]
     async fn rename(
         &mut self,
@@ -894,14 +900,14 @@ impl Inner {
         record_fmt!(
             "src_path",
             "{}",
-            self.inodes.path_display(src_parent, Some(src_name)),
+            Redacted::new(self.inodes.path_display(src_parent, Some(src_name))),
         );
 
         let dst_name = dst_name.to_str().ok_or(Error::NonUtf8FileName)?;
         record_fmt!(
             "dst_path",
             "{}",
-            self.inodes.path_display(dst_parent, Some(dst_name)),
+            Redacted::new(self.inodes.path_display(dst_parent, Some(dst_name))),
         );
 
         let src_dir = self.inodes.get(src_parent).calculate_path();
@@ -948,7 +954,11 @@ impl Inner {
     }
 
     fn record_path(&self, inode: Inode, last: Option<&str>) {
-        record_fmt!("path", "{}", self.inodes.path_display(inode, last))
+        record_fmt!(
+            "path",
+            "{}",
+            Redacted::new(self.inodes.path_display(inode, last))
+        )
     }
 
     fn make_file_attr(&self, inode: Inode, entry_type: EntryType, len: u64) -> FileAttr {

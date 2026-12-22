@@ -20,6 +20,7 @@ use backoff::{ExponentialBackoffBuilder, backoff::Backoff};
 use bytes::{BufMut, BytesMut};
 use futures_util::{SinkExt, StreamExt};
 use net::{bus::TopicId, unified::Connection};
+use ouisync_redact::Redacted;
 use state_monitor::{MonitoredValue, StateMonitor};
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -93,7 +94,7 @@ impl MessageBroker {
         let span = tracing::info_span!(
             parent: &self.span.0,
             "repo",
-            message = vault.monitor.name(),
+            message = ?Redacted::new(vault.monitor.name()),
         );
 
         let span_enter = span.enter();

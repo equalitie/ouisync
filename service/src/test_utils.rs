@@ -5,11 +5,16 @@ use tracing::{Instrument, Span};
 use crate::Service;
 
 pub(crate) fn init_log() {
-    tracing_subscriber::fmt()
-        .pretty()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .with_target(false)
-        .with_test_writer()
+    use ouisync_redact::RedactLayer;
+    use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
+
+    tracing_subscriber::registry()
+        .with(EnvFilter::from_default_env())
+        // Don't redact sensitive values in tests.
+        .with(RedactLayer::new(
+            fmt::layer().pretty().with_target(false).with_test_writer(),
+            false,
+        ))
         .try_init()
         .ok();
 }

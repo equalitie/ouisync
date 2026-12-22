@@ -123,15 +123,15 @@ impl<'state> Connection<'state> {
         match message {
             Some(Ok(message)) => Ok(Some(message)),
             Some(Err(ReadError::Receive(error))) => {
-                tracing::error!(?error, "failed to receive message");
+                tracing::debug!(?error, "failed to receive message");
                 Err(Terminate)
             }
             Some(Err(ReadError::Decode(DecodeError::Id))) => {
-                tracing::error!("failed to decode message id");
+                tracing::debug!("failed to decode message id");
                 Err(Terminate)
             }
             Some(Err(ReadError::Decode(DecodeError::Payload(id, error)))) => {
-                tracing::warn!(?error, ?id, "failed to decode message payload");
+                tracing::debug!(?error, ?id, "failed to decode message payload");
 
                 self.send_response(Message {
                     id,
@@ -142,7 +142,7 @@ impl<'state> Connection<'state> {
                 Ok(None)
             }
             Some(Err(ReadError::Validate(id, error))) => {
-                tracing::warn!(?error, ?id, "failed to validate message");
+                tracing::debug!(?error, ?id, "failed to validate message");
 
                 self.send_response(Message {
                     id,

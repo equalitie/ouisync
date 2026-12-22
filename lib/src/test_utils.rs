@@ -5,17 +5,21 @@ pub(crate) fn rng_seed_strategy() -> impl Strategy<Value = u64> {
 }
 
 pub(crate) fn init_log() {
+    use ouisync_redact::RedactLayer;
     use tracing::metadata::LevelFilter;
+    use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
-    let result = tracing_subscriber::fmt()
-        .pretty()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::builder()
+    let result = tracing_subscriber::registry()
+        .with(
+            EnvFilter::builder()
                 .with_default_directive(LevelFilter::OFF.into())
                 .from_env_lossy(),
         )
-        .with_target(false)
-        .with_test_writer()
+        // Don't redact sensitive values in tests.
+        .with(RedactLayer::new(
+            fmt::layer().pretty().with_target(false).with_test_writer(),
+            false,
+        ))
         .try_init();
 
     if result.is_ok() {

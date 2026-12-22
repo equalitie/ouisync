@@ -16,7 +16,7 @@ pub const VERSION: u64 = 1;
 /// Token to share a repository. It can be encoded as a URL-formatted string and transmitted to
 /// other replicas.
 #[derive(Clone, Eq, PartialEq, Debug)]
-#[api(repr(String))]
+#[api(repr(String), secret)]
 pub struct ShareToken {
     secrets: AccessSecrets,
     name: String,

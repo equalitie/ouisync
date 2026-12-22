@@ -18,6 +18,7 @@ use crate::{
 use async_recursion::async_recursion;
 use camino::{Utf8Component, Utf8Path};
 use either::Either;
+use ouisync_redact::Redacted;
 use std::{
     borrow::Cow,
     cmp::Ordering,
@@ -143,7 +144,7 @@ impl JointDirectory {
     }
 
     /// Looks up a specific version of a file.
-    #[instrument(skip(self))]
+    #[instrument(skip(self, name), fields(name = %Redacted::new(name)))]
     pub fn lookup_version<'a>(
         &'a self,
         name: &'a str,
@@ -313,7 +314,7 @@ impl JointDirectory {
                             .await?;
                         match dir
                             .merge()
-                            .instrument(tracing::info_span!("dir", message = name))
+                            .instrument(tracing::info_span!("dir", message = %Redacted::new(name)))
                             .await
                         {
                             Ok((MergeStatus::Conflict, _)) => {

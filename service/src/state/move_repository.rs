@@ -9,6 +9,7 @@ use std::{
 use crate::repository;
 use crate::{Error, protocol::RepositoryHandle, repository::RepositorySet};
 use ouisync::{Credentials, Network};
+use ouisync_redact::Redacted;
 #[cfg(feature = "vfs")]
 use ouisync_vfs::{MultiRepoMount, MultiRepoVFS};
 use state_monitor::StateMonitor;
@@ -159,11 +160,10 @@ impl<'a> Context<'a> {
 
     async fn undo(&self, undo_stack: &mut Vec<Action>) {
         while let Some(action) = undo_stack.pop() {
-            let action_debug = format!("{action:?}");
             action
                 .undo(self)
                 .await
-                .inspect_err(|error| tracing::error!(?error, "failed to undo {action_debug}"))
+                .inspect_err(|error| tracing::error!(?error, "failed to undo {action:?}"))
                 .ok();
         }
     }
@@ -225,24 +225,24 @@ enum Action {
 }
 
 impl Action {
-    async fn undo(self, context: &Context<'_>) -> Result<(), Error> {
+    async fn undo(&self, context: &Context<'_>) -> Result<(), Error> {
         match self {
             #[cfg(feature = "vfs")]
             Self::Unmount => context.mount_repository(&context.src)?,
             Self::CreateDir { path } => {
-                context.store.remove_empty_ancestor_dirs(&path).await?;
+                context.store.remove_empty_ancestor_dirs(path).await?;
             }
             Self::CloseRepository {
                 credentials,
                 sync_enabled,
             } => {
                 let holder = context
-                    .load_repository(&context.src, credentials, sync_enabled)
+                    .load_repository(&context.src, credentials.clone(), *sync_enabled)
                     .await?;
                 context.repos.replace(context.handle, holder);
             }
             Self::MoveFile { src, dst } => {
-                fs_util::safe_move(&dst, &src).await?;
+                fs_util::safe_move(dst, src).await?;
             }
             Self::RemoveDir { path } => {
                 fs::create_dir_all(path).await?;
@@ -263,17 +263,23 @@ impl fmt::Debug for Action {
         match self {
             #[cfg(feature = "vfs")]
             Self::Unmount => f.debug_tuple("Unmount").finish(),
-            Self::CreateDir { path } => f.debug_struct("CreateDir").field("path", path).finish(),
+            Self::CreateDir { path } => f
+                .debug_struct("CreateDir")
+                .field("path", &Redacted::new(path))
+                .finish(),
             Self::CloseRepository { sync_enabled, .. } => f
                 .debug_struct("CloseRepository")
                 .field("sync_enabled", sync_enabled)
                 .finish_non_exhaustive(),
             Self::MoveFile { src, dst } => f
                 .debug_struct("MoveFile")
-                .field("src", src)
-                .field("dst", dst)
+                .field("src", &Redacted::new(src))
+                .field("dst", &Redacted::new(dst))
                 .finish(),
-            Self::RemoveDir { path } => f.debug_struct("RemoveDir").field("path", path).finish(),
+            Self::RemoveDir { path } => f
+                .debug_struct("RemoveDir")
+                .field("path", &Redacted::new(path))
+                .finish(),
             Self::Open => f.debug_struct("Open").finish(),
         }
     }

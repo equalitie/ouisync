@@ -490,7 +490,16 @@ fn encode_scalar_expr(s: &str, expr: &str) -> String {
 
 fn write_struct(out: &mut dyn Write, name: &str, item: &Struct) -> Result<()> {
     write_docs(out, "", &item.docs)?;
-    writeln!(out, "public struct {} {{", swift_type_name(name))?;
+    write!(out, "public struct {}", swift_type_name(name))?;
+
+    if item.secret {
+        // Without this conformance the `debugDescription` below would have no effect, as
+        // `print`, string interpolation, etc. would use the default reflection-based description
+        // which includes the secret value.
+        write!(out, ": CustomDebugStringConvertible")?;
+    }
+
+    writeln!(out, " {{")?;
 
     match &item.fields {
         Fields::Named(fields) => {

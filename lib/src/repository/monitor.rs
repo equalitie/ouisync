@@ -2,6 +2,7 @@ use btdht::InfoHash;
 use metrics::{
     Counter, Gauge, Histogram, Key, KeyName, Level, Metadata, Recorder, SharedString, Unit,
 };
+use ouisync_redact::Redacted;
 use portable_atomic::{AtomicU64, Ordering};
 use state_monitor::{MonitoredValue, StateMonitor};
 use std::{
@@ -33,7 +34,7 @@ impl RepositoryMonitor {
     where
         R: Recorder + ?Sized,
     {
-        let span = tracing::info_span!("repo", message = node.id().name());
+        let span = tracing::info_span!("repo", message = ?Redacted::new(node.id().name()));
 
         let info_hash = node.make_value("info-hash", None);
         let traffic = TrafficMonitor::new(recorder);

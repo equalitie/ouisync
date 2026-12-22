@@ -10,6 +10,7 @@ members = [
     "metrics_ext",
     "net",
     "rand-test-dir",
+    "redact",
     "scoped_task",
     "service",
     "state_monitor",

@@ -1,0 +1,31 @@
+[package]
+name = "ouisync-redact"
+description = "Wrapper type that redacts sensitive values when formatted (e.g. in logs)"
+publish = false
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[features]
+# Enables `RedactLayer` which turns redaction on or off for everything a `tracing` layer outputs.
+layer = ["dep:tracing", "dep:tracing-subscriber"]
+# Implements `RedactDisplay` and `RedactDebug` for `widestring::{U16CStr, U16CString}`.
+widestring = ["dep:widestring"]
+# Implements `RedactDisplay` and `RedactDebug` for `camino::{Utf8Path, Utf8PathBuf}`.
+camino = ["dep:camino"]
+
+[dependencies]
+blake3 = "1.8.2"
+camino = { version = "1.0.9", optional = true }
+rand = { workspace = true }
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+widestring = { version = "1.0.2", optional = true }
+
+[dev-dependencies]
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["fmt"] }
+
+[lints]
+workspace = true

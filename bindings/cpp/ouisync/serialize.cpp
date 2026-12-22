@@ -391,8 +391,7 @@ ResponseResult deserialize(const std::vector<char>& buffer) {
         return obj.as<ResponseResult>();
     }
     catch (DeserializeError const& e) {
-        std::cerr << "Failed to deserialie message from Ouisync service:\n";
-        e.explain(std::cerr);
+        std::cerr << "Failed to deserialize message from Ouisync service" << std::endl;
         throw;
     }
 }

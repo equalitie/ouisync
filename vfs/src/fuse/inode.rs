@@ -1,6 +1,7 @@
 use camino::Utf8PathBuf;
 use fuser::FUSE_ROOT_ID;
 use ouisync_lib::crypto::sign::PublicKey;
+use ouisync_redact::{RedactDisplay, Redacted, write_redacted_display};
 use slab::Slab;
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -74,7 +75,7 @@ impl InodeMap {
                 tracing::trace!(
                     "Create inode {} for {}",
                     inode,
-                    PathDisplay(&self.forward, inode, None)
+                    Redacted::new(PathDisplay(&self.forward, inode, None))
                 );
 
                 inode
@@ -110,7 +111,11 @@ impl InodeMap {
             tracing::trace!(
                 "Remove inode {} for {}",
                 inode,
-                PathDisplay(&self.forward, key.parent, Some(&key.unique_name))
+                Redacted::new(PathDisplay(
+                    &self.forward,
+                    key.parent,
+                    Some(&key.unique_name)
+                ))
             );
 
             debug_assert!(fwd_removed.is_some());
@@ -138,11 +143,7 @@ impl InodeMap {
     // # Panics
     //
     // Panics if the inode doesn't exist.
-    pub fn path_display<'a>(
-        &'a self,
-        inode: Inode,
-        last: Option<&'a str>,
-    ) -> impl fmt::Display + 'a {
+    pub fn path_display<'a>(&'a self, inode: Inode, last: Option<&'a str>) -> PathDisplay<'a> {
         PathDisplay(&self.forward, inode, last)
     }
 
@@ -216,7 +217,7 @@ fn inode_to_index(inode: Inode) -> usize {
 }
 
 // Helper to display the full path of an inode. See `InodeMap::path_display` for more info.
-struct PathDisplay<'a>(&'a Slab<InodeData>, Inode, Option<&'a str>);
+pub(super) struct PathDisplay<'a>(&'a Slab<InodeData>, Inode, Option<&'a str>);
 
 impl fmt::Display for PathDisplay<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -231,6 +232,14 @@ impl fmt::Display for PathDisplay<'_> {
         } else {
             Ok(())
         }
+    }
+}
+
+// Redacts the whole path. Its token is the same as that of a string (or `Utf8Path`) with the same
+// content.
+impl RedactDisplay for PathDisplay<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_redacted_display(self, f)
     }
 }
 

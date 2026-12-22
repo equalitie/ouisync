@@ -255,7 +255,7 @@ impl Inner {
         }
     }
 
-    #[instrument(skip(self, debug), err(Debug))]
+    #[instrument(skip(self, debug))]
     async fn handle_root_node(
         &self,
         writer_id: PublicKey,
@@ -306,7 +306,7 @@ impl Inner {
         }
     }
 
-    #[instrument(skip(self, debug), err(Debug))]
+    #[instrument(skip(self, debug))]
     async fn handle_child_nodes(&self, parent_hash: Hash, debug: DebugRequest) -> Result<()> {
         let mut reader = self.vault.store().acquire_read().await?;
 
@@ -337,7 +337,7 @@ impl Inner {
         Ok(())
     }
 
-    #[instrument(skip(self, debug), err(Debug))]
+    #[instrument(skip(self, debug))]
     async fn handle_block(&self, block_id: BlockId, debug: DebugRequest) -> Result<()> {
         let mut content = BlockContent::new();
         let result = self

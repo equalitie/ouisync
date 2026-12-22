@@ -7,6 +7,7 @@ use dokan::{
     MountOptions, OperationInfo, OperationResult, VolumeInfo, init, shutdown, unmount,
 };
 use ouisync_lib::Repository;
+use ouisync_redact::Redacted;
 use std::io;
 use std::{
     collections::{HashMap, hash_map},
@@ -324,7 +325,10 @@ impl Handler {
             Ok((Some(vfs), file_name)) => (vfs, file_name),
             Ok((None, _file_name)) => return,
             Err(error) => {
-                tracing::error!("Failed to close file {:?}: {error:?}", file_name,);
+                tracing::error!(
+                    "Failed to close file {:?}: {error:?}",
+                    Redacted::new(&file_name)
+                );
                 return;
             }
         };
@@ -347,7 +351,10 @@ impl Handler {
             Ok((Some(vfs), file_name)) => (vfs, file_name),
             Ok((None, _file_name)) => return,
             Err(error) => {
-                tracing::error!("Failed to close file {:?}: {error:?}", file_name,);
+                tracing::error!(
+                    "Failed to close file {:?}: {error:?}",
+                    Redacted::new(&file_name)
+                );
                 return;
             }
         };
@@ -656,7 +663,10 @@ impl Handler {
             if let Some(key) = disk_key(store_path) {
                 disks.entry(key).or_insert_with(|| store_path.to_path_buf());
             } else {
-                tracing::error!("VFS: Failed to determine disk for {store_path:?}");
+                tracing::error!(
+                    "VFS: Failed to determine disk for {:?}",
+                    Redacted::new(store_path)
+                );
             }
         }
 
@@ -667,7 +677,7 @@ impl Handler {
                 Err(error) => {
                     tracing::error!(
                         "VFS: Failed to determine free space on disk where {:?} is on: {:?}",
-                        sample_path,
+                        Redacted::new(sample_path),
                         error
                     );
                     0
@@ -684,7 +694,7 @@ impl Handler {
                         Err(error) => {
                             tracing::error!(
                                 "VFS: Failed to get size of repository {:?}: {error:?}",
-                                repo.store_path()
+                                Redacted::new(repo.store_path())
                             );
                             0
                         }
@@ -1512,12 +1522,18 @@ fn decompose_path(path: &U16CStr) -> OperationResult<(Option<U16CString>, U16CSt
     let slice = path.as_slice();
 
     if slice.is_empty() {
-        tracing::error!("MultiRepoVFS path is too short, should start with '\\' {path:?}");
+        tracing::error!(
+            "MultiRepoVFS path is too short, should start with '\\' {:?}",
+            Redacted::new(path)
+        );
         return Err(STATUS_INVALID_PARAMETER);
     }
 
     if slice[0] != '\\' as u16 {
-        tracing::error!("MultiRepoVFS path does not start with '\\' {path:?}");
+        tracing::error!(
+            "MultiRepoVFS path does not start with '\\' {:?}",
+            Redacted::new(path)
+        );
         return Err(STATUS_INVALID_PARAMETER);
     }
 

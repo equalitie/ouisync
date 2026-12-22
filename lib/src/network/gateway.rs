@@ -16,6 +16,7 @@ use net::{
     SocketOptions, quic, tcp,
     unified::{Acceptor, Connection},
 };
+use ouisync_redact::Redacted;
 use portable_atomic::{AtomicU64, Ordering};
 use scoped_task::ScopedJoinHandle;
 use std::{
@@ -1012,7 +1013,11 @@ async fn run_listener(
                         Ok(connection) => {
                             tx.send((connection, addr)).await.ok();
                         }
-                        Err(error) => tracing::error!(?error, %addr, "Failed to accept connection"),
+                        Err(error) => tracing::error!(
+                            ?error,
+                            addr = %Redacted::new(addr),
+                            "Failed to accept connection"
+                        ),
                     }
                 });
             }

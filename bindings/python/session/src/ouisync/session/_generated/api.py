@@ -117,6 +117,8 @@ class ShareToken:
     """
     _shape: ClassVar[str] = "unnamed"
     value: str
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(******)"
 
 class AccessChange:
     """How to change access to a repository."""
