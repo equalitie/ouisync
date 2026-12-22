@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:async/async.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:ouisync/ouisync.dart';
-import 'package:ouisync/helpers.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 
 const _repoName = 'my repo';
+
+const _channel = MethodChannel('org.equalitie.ouisync.dart.example/native');
 
 void main() async {
   runApp(const MaterialApp(home: MyApp()));
@@ -229,14 +231,14 @@ class _MyAppState extends State<MyApp> {
       child: const Text("Preview"),
       onPressed: () async {
         Navigator.of(context).pop();
-        await viewFile(_getFileUrl(path));
+        await _viewFile(_getFileUrl(path));
       },
     );
     Widget shareFileButton = TextButton(
       child: const Text("Share"),
       onPressed: () async {
         Navigator.of(context).pop();
-        await shareFile(_getFileUrl(path));
+        await _shareFile(_getFileUrl(path));
       },
     );
     Widget cancelButton = TextButton(
@@ -266,3 +268,13 @@ Uri _getFileUrl(String path) => Uri(
   host: 'org.equalitie.ouisync.dart.example.provider',
   path: posix.join(_repoName, path),
 );
+
+/// Views the file at the given content uri using an external app. Returns `false` if there is no
+/// app to handle it.
+Future<bool> _viewFile(Uri uri) => _channel
+    .invokeMethod<bool>('viewFile', uri.toString())
+    .then((result) => result ?? false);
+
+/// Shares the file at the given content uri.
+Future<void> _shareFile(Uri uri) =>
+    _channel.invokeMethod('shareFile', uri.toString());

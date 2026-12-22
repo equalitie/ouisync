@@ -1,13 +1,11 @@
 package org.equalitie.ouisync.dart
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -191,14 +189,6 @@ class OuisyncPlugin :
                 onNotify(channelName, contentTitle, contentText)
                 result.success(null)
             }
-            "viewFile" -> {
-                val uri = Uri.parse(call.arguments as String)
-                result.success(onViewFile(uri))
-            }
-            "shareFile" -> {
-                val uri = Uri.parse(call.arguments as String)
-                result.success(onShareFile(uri))
-            }
             else -> {
                 result.notImplemented()
             }
@@ -252,47 +242,6 @@ class OuisyncPlugin :
     ) {
         serviceState.notification = NotificationParams(channelName, contentTitle, contentText)
         maintainService()
-    }
-
-    private fun onViewFile(uri: Uri): Boolean {
-        val context = requireNotNull(activity)
-        val mimeType = context.contentResolver.getType(uri) ?: "application/octet-stream"
-        val intent =
-            Intent(Intent.ACTION_VIEW)
-                // Some apps (e.g., Google Files) can't open the file unless we specify the type
-                // explicitly.
-                .setDataAndType(uri, mimeType)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-
-        try {
-            context.startActivity(intent)
-        } catch (e: ActivityNotFoundException) {
-            Log.d(TAG, "no default app to handle the file found")
-            return false
-        } catch (e: Exception) {
-            Log.e(TAG, "failed to start activity", e)
-            throw e
-        }
-
-        return true
-    }
-
-    private fun onShareFile(uri: Uri): Boolean {
-        val context = requireNotNull(activity)
-        val intent =
-            Intent(Intent.ACTION_SEND)
-                .setType("*/*")
-                .putExtra(Intent.EXTRA_STREAM, uri)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-
-        try {
-            context.startActivity(Intent.createChooser(intent, null))
-        } catch (e: ActivityNotFoundException) {
-            Log.d(TAG, "no app to handle the file found")
-            return false
-        }
-
-        return true
     }
 
     // - If the service has been enabled by invoking the `start` method, starts the service as a
