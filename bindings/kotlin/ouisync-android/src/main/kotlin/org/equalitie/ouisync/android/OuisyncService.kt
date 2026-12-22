@@ -17,11 +17,14 @@ import android.os.IBinder
 import android.util.Log
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.equalitie.ouisync.service.Service
 import kotlin.collections.firstOrNull
 
@@ -29,8 +32,16 @@ open class OuisyncService : android.app.Service() {
     private val exceptionHandler = CoroutineExceptionHandler { _, e ->
         Log.e(TAG, "uncaught exception in OuisyncService", e)
     }
-    private val scope = CoroutineScope(exceptionHandler)
+
+    // Using `SupervisorJob` so that a failure of one coroutine doesn't cancel the whole scope (which
+    // would cancel the other coroutines and make any coroutine launched afterwards never run).
+    private val scope = CoroutineScope(SupervisorJob() + exceptionHandler)
     private var inner: Service? = null
+
+    // Serializes starting `inner`. `onStartCommand` can be invoked several times in quick
+    // succession (e.g. when the system redelivers the start intents after the process has been
+    // killed) and without this each invocation would try to start its own service.
+    private val startMutex = Mutex()
 
     private var isForeground = false
 
@@ -115,8 +126,15 @@ open class OuisyncService : android.app.Service() {
         }
 
         scope.launch {
-            val newInstance = inner == null
-            inner = inner ?: Service.start(getConfigPath())
+            val newInstance =
+                startMutex.withLock {
+                    if (inner == null) {
+                        inner = Service.start(getConfigPath())
+                        true
+                    } else {
+                        false
+                    }
+                }
 
             // TODO: consider broadcasting failures as well
             sendBroadcast(
