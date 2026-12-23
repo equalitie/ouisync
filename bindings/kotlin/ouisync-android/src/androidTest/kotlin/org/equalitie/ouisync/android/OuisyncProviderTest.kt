@@ -1,10 +1,7 @@
 package org.equalitie.ouisync.android
 
-import android.content.BroadcastReceiver
 import android.content.ContentResolver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.database.ContentObserver
 import android.database.Cursor
 import android.os.Handler
@@ -34,7 +31,6 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
@@ -69,12 +65,12 @@ class OuisyncProviderTest {
         runBlocking { context.setConfigPath(configDir) }
 
         initLog()
-        startService()
+        startOuisyncService(context)
     }
 
     @After
     fun tearDown() {
-        stopService()
+        stopOuisyncService(context)
         tempDir.deleteRecursively()
     }
 
@@ -312,7 +308,7 @@ class OuisyncProviderTest {
                 // Open the file in the provider.
                 assertArrayEquals(content.copyOfRange(0, 16), readAt(0))
 
-                startService()
+                startOuisyncService(context)
 
                 // The provider handles the start broadcast asynchronously, so keep reading for a
                 // while. Each read is at an offset not read before so it's not served from cache.
@@ -764,54 +760,6 @@ class OuisyncProviderTest {
         }
     }
 
-    // Starts the OuisyncService
-    private fun startService() {
-        val latch = CountDownLatch(1)
-        val receiver =
-            object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    latch.countDown()
-                }
-            }
-
-        context.registerReceiver(
-            receiver,
-            IntentFilter(OuisyncService.ACTION_STARTED),
-            Context.RECEIVER_NOT_EXPORTED,
-        )
-
-        try {
-            context.startService(Intent(context, OuisyncService::class.java))
-            latch.await(30, TimeUnit.SECONDS)
-        } finally {
-            context.unregisterReceiver(receiver)
-        }
-    }
-
-    // Stops the OuisyncService and wait until it's fully stopped. If the service wasn't running,
-    // returns immediately.
-    private fun stopService() {
-        val resultCodeFuture = CompletableFuture<Int>()
-        val receiver =
-            object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    resultCodeFuture.complete(resultCode)
-                }
-            }
-
-        context.sendOrderedBroadcast(
-            Intent(OuisyncService.ACTION_STOP).setPackage(context.getPackageName()),
-            null,
-            receiver,
-            null,
-            0,
-            null,
-            null,
-        )
-
-        assertEquals(resultCodeFuture.get(30, TimeUnit.SECONDS), 1)
-    }
-
     // Execute the given block and wait until notifications of changes in the data of all the
     // cursors are delivered.
     private fun <T> waitForNotification(vararg cursors: Cursor, block: () -> T): T {
@@ -833,18 +781,6 @@ class OuisyncProviderTest {
 
         return result
     }
-}
-
-private fun randomString(size: Int): String {
-    val rng = Random.Default
-    val alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-    val builder = StringBuilder(size)
-
-    for (i in 0..<size) {
-        builder.append(alphabet[rng.nextInt(alphabet.length)])
-    }
-
-    return builder.toString()
 }
 
 private fun Cursor.getString(columnName: String): String = getString(getColumnIndexOrThrow(columnName))
