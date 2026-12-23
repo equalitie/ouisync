@@ -151,8 +151,13 @@ open class OuisyncService : android.app.Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         Log.v(TAG, "onTimeout($startId, $fgsType)")
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        isForeground = false
+
+        // The foreground service ran out of its time budget. It must stop itself within a few
+        // seconds, otherwise the system crashes the app. Stopping also stops the inner service (in
+        // `onDestroy`).
+        //
+        // See https://developer.android.com/develop/background-work/services/fgs/timeout
+        stopSelf()
     }
 
     private fun setupForeground(
